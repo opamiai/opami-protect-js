@@ -1,0 +1,74 @@
+{
+  "name": "opami-protect",
+  "version": "0.1.0",
+  "private": true,
+  "description": "JavaScript and TypeScript SDK for Opami Protect",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opamiai/opami-protect-js.git"
+  },
+  "homepage": "https://github.com/opamiai/opami-protect-js#readme",
+  "bugs": {
+    "url": "https://github.com/opamiai/opami-protect-js/issues"
+  },
+  "keywords": [
+    "opami",
+    "opami-protect",
+    "pii",
+    "pii-detection",
+    "personal-data",
+    "privacy",
+    "pseudonymisation",
+    "placeholders",
+    "typescript"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "check:package": "npm run build && publint --strict && attw --pack .",
+    "smoke:prepare": "node scripts/smoke-prepare.mjs",
+    "smoke:workers": "node scripts/smoke-workers.mjs"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.5",
+    "esbuild": "0.28.2",
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "miniflare": "4.20260730.0",
+    "publint": "0.3.25",
+    "tsup": "9.0.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.73.0",
+    "vitest": "5.1.1",
+    "yaml": "2.9.1"
+  }
+}

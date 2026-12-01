@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to `opami-protect` are listed here, newest first. The package follows [Semantic Versioning](https://semver.org/). While the version is 0.x, a change to the default model or a breaking change to the public API raises at least the minor version. Dropping a supported Node.js line is a breaking change (at least the next minor on 0.x, listed under `### Breaking changes`); adding one is not.
+
+## 0.1.0 - Unreleased
+
+First release.
+
+### Added
+
+- `OpamiProtect` client for the Opami Protect API. The API key comes from the `apiKey` option or the `OPAMI_API_KEY` environment variable. The client is for server-side code and refuses to start in a browser.
+- `client.detect()` for `POST /v1/detect`, with typed requests and results. The default model is `protect-v1`, and it is always sent.
+- Output `"placeholders"` (placeholder text plus the placeholder list) and output `"replace"` (fake-data replacement, beta, billed at 2x).
+- Detection offsets are converted from Unicode code points to JavaScript string offsets, so `text.slice(start, end)` returns the detected text, even with emoji.
+- `client.protect()` and `restore()`: swap personal details for placeholders, then put the real details back into a text that contains the placeholders, such as an LLM answer.
+- One typed error class per API error code, with `status`, `code`, `message` and `requestId`.
+- Retries with backoff for temporary failures, honouring `Retry-After`. Each call sends one `Idempotency-Key`, reused across its retries.
+- ESM and CommonJS builds with bundled TypeScript types, and no runtime dependencies.
+- Supported on Node.js 22, 24 and 26.

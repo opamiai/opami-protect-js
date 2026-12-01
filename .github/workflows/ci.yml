@@ -1,0 +1,127 @@
+name: ci
+on:
+  pull_request:   # PRs only: the org's free Actions minutes are nearly used up (21 Nov 2026)
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Node ${{ matrix.node }}
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Dropping a Node line is breaking (next minor on 0.x, listed under `### Breaking changes`); adding one is not.
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:package
+  smoke-workers:
+    name: Smoke (Cloudflare Workers)
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Pack and install the built package
+        run: npm run smoke:prepare
+      - name: detect() in workerd
+        run: npm run smoke:workers
+  smoke-deno:
+    name: Smoke (Deno)
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Pack and install the built package
+        run: npm run smoke:prepare
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: vx.x.x
+      - run: deno --version
+      - name: detect() in Deno
+        working-directory: .tmp/smoke/consumer
+        env:
+          OPAMI_API_KEY: smoke-test-key-not-real
+        run: deno run --no-prompt --cached-only --allow-env=OPAMI_API_KEY,OPAMI_BASE_URL deno.mjs
+  smoke-bun:
+    name: Smoke (Bun)
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          check-latest: true
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Pack and install the built package
+        run: npm run smoke:prepare
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      - run: bun --version
+      - name: detect() in Bun
+        working-directory: .tmp/smoke/consumer
+        env:
+          OPAMI_API_KEY: smoke-test-key-not-real
+        run: bun run bun.mjs
+  ci-ok:
+    name: ci-ok
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [checks, smoke-workers, smoke-deno, smoke-bun]
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    timeout-minutes: 5
+    steps:
+      - name: Fail when any needed job did not succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            case "$r" in
+              failure|cancelled|skipped) echo "::error::a needed job ended as $r"; exit 1 ;;
+            esac
+          done

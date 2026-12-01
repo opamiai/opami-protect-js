@@ -1,0 +1,50 @@
+name: internal-names
+on:
+  pull_request:   # PRs only: the org's free Actions minutes are nearly used up (21 Nov 2026)
+permissions:
+  contents: read
+jobs:
+  internal-names:
+    name: internal-names
+    # Secrets do not reach fork PRs, and self-hosted jobs never run fork code (T-79): skip there instead of failing.
+    if: (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: No internal engine name (R-19)
+        env:
+          INTERNAL_NAMES: ${{ secrets.INTERNAL_NAMES }}
+        run: |
+          n=0
+          found=0
+          while IFS= read -r term || [ -n "$term" ]; do
+            term="$(printf '%s' "$term" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            [ -n "$term" ] || continue
+            n=$((n + 1))
+            rc=0
+            grep -rIiqF --exclude-dir=.git --exclude-dir=node_modules --exclude=package-lock.json -e "$term" . || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::error::internal engine name found (term $n)"
+              found=1
+            elif [ "$rc" -ne 1 ]; then
+              echo "::error::grep failed (exit $rc)"
+              exit 2
+            fi
+          done <<< "$INTERNAL_NAMES"
+          if [ "$n" -eq 0 ]; then
+            echo "::error::INTERNAL_NAMES secret is not set or empty"
+            exit 2
+          fi
+          if [ "$found" -ne 0 ]; then
+            exit 1
+          fi
+          echo "internal-names ok ($n terms)"

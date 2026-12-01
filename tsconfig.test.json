@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node"], "skipLibCheck": true },
+  "include": ["test/**/*.ts", "tsup.config.ts", "vitest.config.ts"],
+  "exclude": ["test/package/**"]
+}
