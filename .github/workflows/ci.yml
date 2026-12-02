@@ -9,7 +9,7 @@ concurrency:
 jobs:
   checks:
     name: Node ${{ matrix.node }}
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 20
     strategy:
@@ -34,7 +34,7 @@ jobs:
       - run: npm run check:package
   smoke-workers:
     name: Smoke (Cloudflare Workers)
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 15
     steps:
@@ -55,7 +55,7 @@ jobs:
         run: npm run smoke:workers
   smoke-deno:
     name: Smoke (Deno)
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 15
     steps:
@@ -83,7 +83,7 @@ jobs:
         run: deno run --no-prompt --cached-only --allow-env=OPAMI_API_KEY,OPAMI_BASE_URL deno.mjs
   smoke-bun:
     name: Smoke (Bun)
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 15
     steps:
@@ -113,7 +113,7 @@ jobs:
     name: ci-ok
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [checks, smoke-workers, smoke-deno, smoke-bun]
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Fail when any needed job did not succeed

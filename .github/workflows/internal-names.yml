@@ -8,7 +8,7 @@ jobs:
     name: internal-names
     # Secrets do not reach fork PRs, and self-hosted jobs never run fork code (T-79): skip there instead of failing.
     if: (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, opami-ci, opami-ci-light]   # self-hosted runner
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
