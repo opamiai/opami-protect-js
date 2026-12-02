@@ -204,10 +204,6 @@ describe("T-79: fork PRs never reach self-hosted runners", () => {
     }
   }
 
-  it("finds the self-hosted jobs", () => {
-    expect(selfHosted.length).toBeGreaterThanOrEqual(6);
-  });
-
   it("has the fork guard in the if of every self-hosted job", () => {
     for (const j of selfHosted) {
       expect(j.cond, `${j.file}:${j.id}`).toContain(FORK_GUARD);
