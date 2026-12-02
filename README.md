@@ -1,5 +1,7 @@
 # opami-protect
 
+[![npm](https://img.shields.io/npm/v/opami-protect)](https://www.npmjs.com/package/opami-protect)
+
 JavaScript and TypeScript client for the Opami Protect API. One call to `client.detect()` finds private and sensitive data in text, such as email addresses, phone numbers, account numbers and other identifiers, and tells you where they are and what type they are. It can also swap them for placeholders that you put back later, or (in beta) for fake data. Requests, results and errors are typed, temporary failures are retried, and there are no runtime dependencies. It is for server-side code only.
 
 ```sh
