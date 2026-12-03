@@ -5,14 +5,16 @@ import { drawPlaceholders, sumDecimals } from "../src/session.js";
 const span = (codePointStart: number, codePointEnd: number) => ({ codePointStart, codePointEnd });
 
 describe("drawPlaceholders", () => {
-  it("pseudo.rs case: overlapping chain is written once, the rest absorbed", () => {
+  // pseudo.rs renders this case with a hand-made mask (0, 15), giving "[PERSON_1] paid.". The detect path masks the
+  // merged spans, here (0, 20), so the API's own output for these detections is "[PERSON_1].".
+  it("pseudo.rs case with the detect path's merged mask: the chain is written once, the rest absorbed", () => {
     const labels = ["[PERSON_1]", "[PERSON_2]", "[ORG_1]"];
     const calls: number[] = [];
     const d = drawPlaceholders("Ana Silvana Lda paid.", [span(0, 9), span(4, 15), span(12, 20)], (i) => {
       calls.push(i);
       return labels[i]!;
     });
-    expect(d.text).toBe("[PERSON_1] paid.");
+    expect(d.text).toBe("[PERSON_1].");
     expect(calls).toEqual([0]); // one entry
     expect(d.status).toEqual(["written", "absorbed", "absorbed"]);
     expect(d.cover).toEqual([0, 0, 0]);

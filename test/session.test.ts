@@ -43,7 +43,7 @@ function checkResult(text: string, result: Awaited<ReturnType<Session["protect"]
 
 describe("acceptance", () => {
   it("1. a 60,000-character text with the same name on page 1 and page 3: one label, exact restore", async () => {
-    const page = (n: number) => `${filler(20_000, `café😀${n}`)}. `;
+    const page = (n: number) => `${filler(22_000, `café😀${n}`)}. `;
     const text = `Olá José Antônio 😀, ${page(1)}${page(2)} De novo José Antônio, ação! ${page(3)} Fim.`;
     expect(cp(text)).toBeGreaterThan(60_000);
     const { session, texts } = setup({ names: [PERSON("José Antônio")] });
