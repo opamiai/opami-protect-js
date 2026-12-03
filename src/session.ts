@@ -46,7 +46,8 @@ export interface SessionProtectResult {
   /**
    * The detections kept after the parts were merged, sorted by position. Offsets index the ORIGINAL document
    * (`start`/`end` in UTF-16, `codePointStart`/`codePointEnd` as the API counts), and `entityId` is the session
-   * label (for example `"[PERSON_1]"`).
+   * label (for example `"[PERSON_1]"`). A detection the API wrote no placeholder entry for (its span was inside
+   * another one) keeps the API's `entityId` and adds nothing to the map.
    */
   detections: Detection[];
   /** Summed over the parts sent (the overlap between parts is billed, about 1% of a long text). */
@@ -58,6 +59,7 @@ export interface SessionProtectResult {
 }
 
 export const GUARD_MESSAGE = "session: the API placeholder text does not match its detections";
+export const NO_BORDER_MESSAGE = "session: no safe border between parts";
 export const KEY_LENGTH_MESSAGE = "session: idempotencyKey must be 1 to 240 characters";
 const COST_MESSAGE = "session: the API usage cost is not a decimal";
 const CONSTRUCTOR_MESSAGE = "session: use client.session() or Session.fromJSON()";
@@ -67,69 +69,6 @@ const NUMBERED = /^([\s\S]*)_(\d+)$/;
 
 /** Not exported from the package: only `client.session()` and `Session.fromJSON()` can build a Session. */
 const TOKEN: unique symbol = Symbol("OpamiProtectSession");
-
-// ---------------------------------------------------------------------------------------------------------------
-// The API renderer's walk (TS-47 "How the API draws placeholder text")
-
-export type DrawStatus = "written" | "skipped" | "absorbed";
-
-export interface DrawSpan {
-  codePointStart: number;
-  codePointEnd: number;
-}
-
-export interface Drawing {
-  text: string;
-  /** Per span, in the input order. */
-  status: DrawStatus[];
-  /** Per span: the index of the span whose placeholder it is written as or inside (-1 when none). */
-  cover: number[];
-}
-
-/**
- * Pure. Draws placeholder text the way the API does: spans sorted by `(start, end)` in code points (stable), a
- * cursor `cur`; a span with `end <= cur` is skipped, one with `start < cur < end` is absorbed (`cur = end`), any
- * other is written (`[cur, start)` copied, then `labelOf(i)`, `cur = end`). `labelOf` is called once per written
- * span, in walk order. `text` is the text or its code points.
- */
-export function drawPlaceholders(
-  text: string | readonly string[],
-  spans: readonly DrawSpan[],
-  labelOf: (index: number) => string,
-): Drawing {
-  const cps = typeof text === "string" ? Array.from(text) : text;
-  const order = spans.map((_, i) => i);
-  order.sort(
-    (a, b) =>
-      spans[a]!.codePointStart - spans[b]!.codePointStart ||
-      spans[a]!.codePointEnd - spans[b]!.codePointEnd ||
-      a - b,
-  );
-  const status = new Array<DrawStatus>(spans.length);
-  const cover = new Array<number>(spans.length).fill(-1);
-  const out: string[] = [];
-  let cur = 0;
-  let last = -1;
-  for (const i of order) {
-    const { codePointStart: start, codePointEnd: end } = spans[i]!;
-    if (end <= cur) {
-      status[i] = "skipped";
-      cover[i] = last;
-    } else if (start < cur) {
-      status[i] = "absorbed";
-      cover[i] = last;
-      cur = end;
-    } else {
-      out.push(cps.slice(cur, start).join(""), labelOf(i));
-      status[i] = "written";
-      cover[i] = i;
-      last = i;
-      cur = end;
-    }
-  }
-  out.push(cps.slice(cur).join(""));
-  return { text: out.join(""), status, cover };
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Small pure helpers
@@ -186,26 +125,98 @@ function withRestore(result: Omit<SessionProtectResult, "restore">): SessionProt
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Merging parts (TS-47 "Merging parts")
+// Reading one part's own placeholder text (TS-47 "How the SDK uses the API's placeholder text", Greg, thread 8166,
+// option 1: the session never redraws, it relabels the API's text)
 
-interface SentPart {
-  part: Part;
-  result: ProtectResult;
+/** A merged interval of one part's detections (code points into the part) and the entry whose token replaced it. */
+export interface ReadInterval {
+  start: number;
+  end: number;
+  entry: Placeholder;
 }
 
-interface Item {
-  d: Detection; // shifted to the whole text
-  part: number;
-  index: number;
-  repText: string;
-  repType: string;
-  prefix: string;
+function guardFail(): OpamiProtectError {
+  return new OpamiProtectError(GUARD_MESSAGE, { mayHaveRun: true });
+}
+
+/**
+ * Pure. The guard: sorts the part's detections, joins overlapping spans into merged intervals (spans that only touch
+ * stay separate), and checks that `placeholderText` is exactly `gap_0 + T_1 + gap_1 + ... + T_m + gap_m`, where each
+ * gap is the original text between intervals and each `T_i` is the `placeholder` of an entry. Returns the intervals
+ * with their entries. Throws the fixed `OpamiProtectError` on any mismatch. An entry used by no interval is fine.
+ */
+export function readPart(
+  partText: string,
+  detections: ReadonlyArray<Pick<Detection, "codePointStart" | "codePointEnd">>,
+  placeholderText: string,
+  placeholders: readonly Placeholder[],
+): ReadInterval[] {
+  const cps = Array.from(partText);
+  const spans = detections.map((d) => [d.codePointStart, d.codePointEnd] as const);
+  for (const [s, e] of spans) {
+    if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e <= s || e > cps.length) throw guardFail();
+  }
+  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const [s, e] of spans) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && s < last.end) last.end = Math.max(last.end, e);
+    else merged.push({ start: s, end: e });
+  }
+  if (typeof placeholderText !== "string") throw guardFail();
+  const out: ReadInterval[] = [];
+  let pos = 0; // UTF-16, in placeholderText
+  let cur = 0; // code points, in partText
+  for (const iv of merged) {
+    const gap = cps.slice(cur, iv.start).join("");
+    if (!placeholderText.startsWith(gap, pos)) throw guardFail();
+    pos += gap.length;
+    let entry: Placeholder | undefined;
+    for (const e of placeholders) {
+      const token = e.placeholder;
+      if (typeof token !== "string" || token === "" || !placeholderText.startsWith(token, pos)) continue;
+      if (entry === undefined || token.length > entry.placeholder.length) entry = e;
+    }
+    if (entry === undefined) throw guardFail();
+    pos += entry.placeholder.length;
+    out.push({ start: iv.start, end: iv.end, entry });
+    cur = iv.end;
+  }
+  if (placeholderText.slice(pos) !== cps.slice(cur).join("")) throw guardFail();
+  return out;
+}
+
+/**
+ * Pure. TS-47 Merging step 2: the smallest offset in `[lo, hi]` that no span strictly contains
+ * (`start < c < end` for none), or `undefined` when there is none.
+ */
+export function findCut(
+  lo: number,
+  hi: number,
+  spans: ReadonlyArray<Pick<Detection, "codePointStart" | "codePointEnd">>,
+): number | undefined {
+  let c = lo;
+  while (c <= hi) {
+    let next = -1;
+    for (const d of spans) if (d.codePointStart < c && c < d.codePointEnd && d.codePointEnd > next) next = d.codePointEnd;
+    if (next < 0) return c;
+    c = next; // every offset in [c, next) is strictly inside the span that ends at next
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Merging parts (TS-47 "Merging parts")
+
+/** One part of the call in order: `result` is undefined for a blank part that was not sent. */
+interface DonePart {
+  part: Part;
+  result: ProtectResult | undefined;
 }
 
 /** The committed map of a session, read-only during a merge. */
 interface MapView {
   byText: ReadonlyMap<string, Placeholder>;
-  entries: readonly Placeholder[];
   numbers: ReadonlyMap<string, number>;
   used: ReadonlySet<string>;
 }
@@ -215,143 +226,100 @@ interface Merged {
   staged: Placeholder[];
 }
 
-function guardFail(): OpamiProtectError {
-  return new OpamiProtectError(GUARD_MESSAGE, { mayHaveRun: true });
-}
-
-/** Step 5: each part's own drawing must equal its `placeholderText`, with one entry per written entity. */
-function guardPart(sent: SentPart): void {
-  const { part, result } = sent;
-  const entries = new Map<string, Placeholder>();
-  for (const e of result.placeholders) if (!entries.has(e.entityId)) entries.set(e.entityId, e);
-  const written = new Set<string>();
-  const drawing = drawPlaceholders(part.text, result.detections, (i) => {
-    const entityId = result.detections[i]!.entityId;
-    const entry = entries.get(entityId);
-    if (entry === undefined) throw guardFail();
-    written.add(entityId);
-    return entry.placeholder;
-  });
-  for (const e of result.placeholders) if (!written.has(e.entityId)) throw guardFail();
-  if (drawing.text !== result.text) throw guardFail();
-}
-
-const overlaps = (a: Detection, b: Detection): boolean =>
-  a.codePointStart < b.codePointEnd && b.codePointStart < a.codePointEnd;
-const cpLength = (d: Detection): number => d.codePointEnd - d.codePointStart;
-
-function byPosition(a: Item, b: Item): number {
-  return (
-    a.d.codePointStart - b.d.codePointStart ||
-    a.d.codePointEnd - b.d.codePointEnd ||
-    a.part - b.part ||
-    a.index - b.index
+/** Pure. Merges the parts of `text` into one result; the new entries are only staged. */
+function mergeParts(text: string, parts: readonly DonePart[], map: MapView): Merged {
+  // Step 5 (guard) first: every sent part is read before anything of it is used.
+  const intervals = parts.map(({ part, result }) =>
+    result === undefined ? [] : readPart(part.text, result.detections, result.text, result.placeholders),
   );
-}
+  // Step 1: shift each part's detections to the whole text.
+  const shifted: Detection[][] = parts.map(({ part, result }) =>
+    (result?.detections ?? []).map((d) => ({
+      ...d,
+      start: d.start + part.utf16Start,
+      end: d.end + part.utf16Start,
+      codePointStart: d.codePointStart + part.cpStart,
+      codePointEnd: d.codePointEnd + part.cpStart,
+    })),
+  );
 
-/** Pure. Merges the parts sent for `text` into one result; the new entries are only staged. */
-function mergeParts(text: string, parts: readonly SentPart[], map: MapView): Merged {
-  for (const p of parts) guardPart(p);
+  // Step 2: cut each overlap where no detection of either part is strictly inside.
+  const cps = Array.from(text);
+  const cuts = [0];
+  for (let k = 1; k < parts.length; k++) {
+    const c = findCut(parts[k]!.part.cpStart, parts[k - 1]!.part.cpEnd, shifted[k - 1]!.concat(shifted[k]!));
+    if (c === undefined || c < cuts[k - 1]!) throw new OpamiProtectError(NO_BORDER_MESSAGE, { mayHaveRun: true });
+    cuts.push(c);
+  }
+  cuts.push(cps.length);
+  const inPiece = (k: number, start: number): boolean =>
+    start >= cuts[k]! && (start < cuts[k + 1]! || (k === parts.length - 1 && start <= cuts[k + 1]!));
 
-  // Steps 1-3: shift, de-duplicate between parts only, pick each detection's representative.
-  let kept: Item[] = [];
-  parts.forEach(({ part, result }, k) => {
-    const entries = new Map<string, Placeholder>();
-    for (const e of result.placeholders) if (!entries.has(e.entityId)) entries.set(e.entityId, e);
-    const candidates = kept.filter((x) => x.d.codePointEnd > part.cpStart); // earlier parts only
-    const removed = new Set<Item>();
-    const items: Item[] = result.detections.map((d0, index) => {
-      const d: Detection = {
-        ...d0,
-        start: d0.start + part.utf16Start,
-        end: d0.end + part.utf16Start,
-        codePointStart: d0.codePointStart + part.cpStart,
-        codePointEnd: d0.codePointEnd + part.cpStart,
-      };
-      const entry = entries.get(d0.entityId);
-      if (entry !== undefined) {
-        return { d, part: k, index, repText: entry.text, repType: entry.type, prefix: prefixOf(entry.placeholder) };
-      }
-      const sameType =
-        result.placeholders.find((e) => e.type === d0.type) ?? map.entries.find((e) => e.type === d0.type);
-      return {
-        d,
-        part: k,
-        index,
-        repText: d0.text,
-        repType: d0.type,
-        prefix: sameType === undefined ? "OTHER" : prefixOf(sameType.placeholder),
-      };
-    });
-    items.sort(byPosition);
-    const add: Item[] = [];
-    for (const item of items) {
-      const K = candidates.filter((x) => !removed.has(x) && overlaps(x.d, item.d));
-      if (K.length === 0) {
-        add.push(item);
-      } else if (K.every((x) => cpLength(item.d) > cpLength(x.d))) {
-        for (const x of K) removed.add(x);
-        add.push(item);
-      }
-    }
-    kept = kept.filter((x) => !removed.has(x)).concat(add);
-  });
-  kept.sort(byPosition);
-
-  // Step 4: draw the whole text; written spans get (or stage) the label of their representative text.
+  // Steps 3-4: in each piece, the part's own text with each token replaced by the session label of its entry.
   const staged: Placeholder[] = [];
   const stagedByText = new Map<string, Placeholder>();
   const numbers = new Map(map.numbers);
   const used = new Set(map.used);
   const lookup = (t: string): Placeholder | undefined => map.byText.get(t) ?? stagedByText.get(t);
-  const labels = new Array<string>(kept.length);
   const order: Placeholder[] = [];
   const inText = new Set<string>();
-  const drawing = drawPlaceholders(
-    Array.from(text),
-    kept.map((x) => x.d),
-    (i) => {
-      const item = kept[i]!;
-      let entry = lookup(item.repText);
+  const out: string[] = [];
+  parts.forEach(({ part }, k) => {
+    let pos = cuts[k]!;
+    for (const iv of intervals[k]!) {
+      const start = iv.start + part.cpStart;
+      if (!inPiece(k, start)) continue;
+      const { text: repText, type: repType, placeholder: token } = iv.entry;
+      let entry = lookup(repText);
       if (entry === undefined) {
-        let n = (numbers.get(item.prefix) ?? 0) + 1;
-        while (used.has(`[${item.prefix}_${n}]`)) n++;
-        const placeholder = `[${item.prefix}_${n}]`;
-        numbers.set(item.prefix, n);
+        const prefix = prefixOf(token);
+        let n = (numbers.get(prefix) ?? 0) + 1;
+        while (used.has(`[${prefix}_${n}]`)) n++;
+        const placeholder = `[${prefix}_${n}]`;
+        numbers.set(prefix, n);
         used.add(placeholder);
-        entry = { placeholder, entityId: placeholder, type: item.repType, text: item.repText };
+        entry = { placeholder, entityId: placeholder, type: repType, text: repText };
         staged.push(entry);
-        stagedByText.set(item.repText, entry);
+        stagedByText.set(repText, entry);
       }
       if (!inText.has(entry.placeholder)) {
         inText.add(entry.placeholder);
         order.push(entry);
       }
-      labels[i] = entry.placeholder;
-      return entry.placeholder;
-    },
-  );
-  // Skipped and absorbed spans, after the walk: their representative's label if known, else their cover's.
-  kept.forEach((item, i) => {
-    if (drawing.status[i] === "written") return;
-    const known = lookup(item.repText);
-    const cover = drawing.cover[i]!;
-    labels[i] = known !== undefined ? known.placeholder : cover >= 0 ? labels[cover]! : "";
+      out.push(cps.slice(pos, start).join(""), entry.placeholder);
+      pos = iv.end + part.cpStart;
+    }
+    out.push(cps.slice(pos, cuts[k + 1]).join(""));
   });
 
-  // Steps 6-7.
-  const detections = kept.map((x, i) => ({ ...x.d, entityId: labels[i]! }));
+  // Step 6: the detections of every piece; entry-less ones keep the API's entityId and add no entry.
+  const detections: Detection[] = [];
+  parts.forEach(({ result }, k) => {
+    if (result === undefined) return;
+    const entries = new Map<string, Placeholder>();
+    for (const e of result.placeholders) if (!entries.has(e.entityId)) entries.set(e.entityId, e);
+    for (const d of shifted[k]!) {
+      if (!inPiece(k, d.codePointStart)) continue;
+      const entry = entries.get(d.entityId);
+      const label = entry === undefined ? undefined : lookup(entry.text)?.placeholder;
+      detections.push(label === undefined ? d : { ...d, entityId: label });
+    }
+  });
+  detections.sort((a, b) => a.codePointStart - b.codePointStart || a.codePointEnd - b.codePointEnd);
+
+  // Step 7: usage of the parts sent.
+  const sent = parts.flatMap((p) => (p.result === undefined ? [] : [p.result]));
   const usage: DetectUsage = {
-    characters: parts.reduce((sum, p) => sum + p.result.usage.characters, 0),
-    costEur: sumDecimals(parts.map((p) => p.result.usage.costEur)),
+    characters: sent.reduce((sum, r) => sum + r.usage.characters, 0),
+    costEur: sumDecimals(sent.map((r) => r.usage.costEur)),
   };
   return {
     result: {
-      text: drawing.text,
+      text: out.join(""),
       placeholders: order.map(copyEntry),
       detections,
       usage,
-      requestIds: parts.map((p) => p.result.requestId),
+      requestIds: sent.map((r) => r.requestId),
     },
     staged,
   };
@@ -432,7 +400,7 @@ export class Session {
   async #protect(text: string, base: Record<string, unknown>, keyPrefix: string | undefined): Promise<SessionProtectResult> {
     const signal = base["signal"];
     let parts = splitText(text, this.#maxChars);
-    const sent: SentPart[] = [];
+    const done: DonePart[] = [];
     let requests = 0;
     let i = 0;
     while (i < parts.length) {
@@ -440,6 +408,7 @@ export class Session {
       // Blank parts (TS-47): the API refuses whitespace-only text, so a blank part of a multi-part text is not
       // sent, unless every part is blank: then part 1 is sent as is, for the API's own InvalidTextError.
       if (parts.length > 1 && part.blank && !(i === 0 && parts.every((p) => p.blank))) {
+        done.push({ part, result: undefined }); // a piece of its own text, copied unchanged
         i++;
         continue;
       }
@@ -464,12 +433,11 @@ export class Session {
         }
         throw err;
       }
-      sent.push({ part, result });
+      done.push({ part, result });
       i++;
     }
-    const merged = mergeParts(text, sent, {
+    const merged = mergeParts(text, done, {
       byText: this.#byText,
-      entries: this.#entries,
       numbers: this.#numbers,
       used: this.#used,
     });

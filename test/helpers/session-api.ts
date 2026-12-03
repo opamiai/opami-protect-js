@@ -1,6 +1,6 @@
 // A fake Opami Protect detect API for the Session tests (T-83): it answers per request body, finds known names,
-// and draws `placeholder_text` with its own copy of the API renderer rule (pseudo.rs `render`), independent of the
-// SDK's drawPlaceholders.
+// and draws `placeholder_text` with its own copy of the API renderer rule (pseudo.rs `render`); the SDK never
+// redraws it, it only relabels what this fake sends.
 import { createMockApi, type RecordedRequest } from "./mock-api.js";
 
 export interface KnownName {

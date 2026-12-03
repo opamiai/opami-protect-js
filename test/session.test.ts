@@ -11,7 +11,7 @@ import {
   TextTooLongError,
   type SessionData,
 } from "../src/index.js";
-import { GUARD_MESSAGE, KEY_LENGTH_MESSAGE } from "../src/session.js";
+import { GUARD_MESSAGE, KEY_LENGTH_MESSAGE, NO_BORDER_MESSAGE } from "../src/session.js";
 import { MAX_CHARS_MESSAGE, splitText } from "../src/session-split.js";
 import { expectSdkError } from "./helpers/leak-scan.js";
 import { clientWith, UUID4_RE } from "./helpers/mock-api.js";
@@ -21,6 +21,20 @@ const PERSON = (text: string): KnownName => ({ text, type: "person.name", label:
 const ORG = (text: string): KnownName => ({ text, type: "org.name", label: "ORG" });
 
 const cp = (s: string) => Array.from(s).length;
+
+/** `n` code points of distinct words ("w0 w1 w2 ..."), so any slice that starts at a word occurs only once. */
+function words(n: number): string {
+  let s = "";
+  for (let i = 0; s.length < n; i++) s += `w${i} `;
+  return s.slice(0, n);
+}
+
+/** The start of the word that begins at or after `at` (ASCII text). */
+function wordStartFrom(text: string, at: number): number {
+  let i = at;
+  while (text[i - 1] !== " ") i++;
+  return i;
+}
 
 function setup(options: Parameters<typeof fakeApi>[0], session: { maxChars?: number } = {}, client: { maxRetries?: number } = {}) {
   const fake = fakeApi(options);
@@ -79,17 +93,20 @@ describe("acceptance", () => {
   });
 
   it("3. a name on a split border is found once, whole", async () => {
-    // "Maria Fernanda" crosses the end of part 1, which only sees "Maria".
+    // "Maria Fernanda" crosses the end of part 1, which only sees "Maria" (or less).
     const head = filler(990);
     const text = `${head}Maria Fernanda ${filler(1500)}`;
     const parts = splitText(text, 1000);
     expect(parts[0]!.cpEnd).toBeGreaterThan(990);
     expect(parts[0]!.cpEnd).toBeLessThan(1004);
-    const { session } = setup({ names: [PERSON("Maria Fernanda"), PERSON("Maria")] }, { maxChars: 1000 });
+    const { session } = setup(
+      { names: (n) => (n === 1 ? [PERSON("Maria")] : [PERSON("Maria Fernanda")]) },
+      { maxChars: 1000 },
+    );
     const result = await session.protect(text);
     const around = result.detections.filter((d) => d.codePointStart < 1004 && d.codePointEnd > 990);
     expect(around.map((d) => d.text)).toEqual(["Maria Fernanda"]);
-    expect(session.placeholders.map((p) => p.text)).toEqual(["Maria Fernanda"]);
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Maria Fernanda"]); // the cut "Maria" adds no entry
     expect(result.text).toBe(`${head}[PERSON_1] ${filler(1500)}`);
     expect(session.restore(result.text)).toBe(text);
   });
@@ -157,7 +174,7 @@ describe("labels", () => {
     expect((await s.protect("Novo Nome")).text).toBe("[PERSON_8]");
   });
 
-  it("the drawn text equals the API's placeholderText for a one-part text", async () => {
+  it("a fresh one-part text equals the API's placeholderText (overlapping and nested detections)", async () => {
     const names = [PERSON("Ana"), PERSON("Ana Silva"), ORG("Silva Lda"), PERSON("Rui")];
     const text = "Ana Silva Lda paid Rui. Ana went home. Rui too.";
     const { session, client } = setup({ names });
@@ -190,88 +207,130 @@ describe("labels", () => {
 });
 
 describe("overlapping detections", () => {
-  // Detections Ana Silva(0..9), Silvana Lda(4..15), Lda paid(12..20): the renderer writes one placeholder.
-  const NAMES = [PERSON("Ana Silva"), ORG("Silvana Lda"), ORG("Lda paid")];
-  const TEXT = "Ana Silvana Lda paid. Bye.";
+  // Ana Silva(0..9), Silva(4..9) nested, Silvana Lda(4..15), Lda paid(12..20), Rui Melo(26..34): the API writes one
+  // token for the merged interval 0..20 and gives Silva, Silvana Lda and Lda paid no entry.
+  const NAMES = [PERSON("Ana Silva"), ORG("Silvana Lda"), ORG("Lda paid"), PERSON("Silva"), PERSON("Rui Melo")];
+  const TEXT = "Ana Silvana Lda paid. Bye Rui Melo.";
 
-  it("(a)(b)(e) one part with overlapping detections: no throw, API text relabelled, absorbed entity gets the cover label and no entry", async () => {
+  it("(a) one part with overlapping and nested detections: the API's text with its labels replaced", async () => {
     const { session, client } = setup({ names: NAMES });
     const own = await client.protect(TEXT);
-    expect(own.text).toBe("[PERSON_1]. Bye.");
+    expect(own.text).toBe("[PERSON_1]. Bye [PERSON_2].");
+    expect((await session.protect("Rui Melo")).text).toBe("[PERSON_1]");
     const r = await session.protect(TEXT);
-    expect(r.text).toBe(own.text);
-    expect(r.detections.map((d) => [d.text, d.entityId])).toEqual([
-      ["Ana Silva", "[PERSON_1]"],
-      ["Silvana Lda", "[PERSON_1]"],
-      ["Lda paid", "[PERSON_1]"],
+    expect(r.text).toBe("[PERSON_2]. Bye [PERSON_1]."); // the API's own text, relabelled, not redrawn
+    expect(r.placeholders.map((p) => [p.placeholder, p.text])).toEqual([
+      ["[PERSON_2]", "Ana Silva"],
+      ["[PERSON_1]", "Rui Melo"],
     ]);
-    expect(session.placeholders).toHaveLength(1);
-    expect(r.placeholders).toHaveLength(1);
   });
 
-  it("(c) an absorbed entity whose spelling is already in the map keeps its earlier label", async () => {
-    const { session } = setup({ names: NAMES });
+  it("(b)(d) entry-less detections are kept, keep the API's entityId and add no entry; none of one part is removed", async () => {
+    const { session, client } = setup({ names: NAMES });
+    const own = await client.protect(TEXT);
+    const apiId = (t: string) => own.detections.find((d) => d.text === t)!.entityId;
     expect((await session.protect("We met Silvana Lda.")).text).toBe("We met [ORG_1].");
     const r = await session.protect(TEXT);
-    expect(r.text.startsWith("[PERSON_1]")).toBe(true);
-    expect(r.detections.find((d) => d.text === "Silvana Lda")!.entityId).toBe("[ORG_1]");
-    expect(r.detections.find((d) => d.text === "Lda paid")!.entityId).toBe("[PERSON_1]");
-    expect(r.placeholders.map((p) => p.placeholder)).toEqual(["[PERSON_1]"]);
-    expect(session.placeholders).toHaveLength(2);
+    expect(r.text).toBe("[PERSON_1]. Bye [PERSON_2].");
+    expect(r.detections.map((d) => [d.text, d.entityId])).toEqual([
+      ["Ana Silva", "[PERSON_1]"],
+      ["Silva", apiId("Silva")],
+      ["Silvana Lda", apiId("Silvana Lda")], // its spelling is in the map, but it has no part entry
+      ["Lda paid", apiId("Lda paid")],
+      ["Rui Melo", "[PERSON_2]"],
+    ]);
+    for (const d of r.detections) expect(TEXT.slice(d.start, d.end)).toBe(d.text);
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Silvana Lda", "Ana Silva", "Rui Melo"]);
   });
 
-  describe("(d) a later-part detection overlapping two kept earlier ones", () => {
-    const head = filler(920);
-    const text = `${head}Ana Silva Lda ${filler(1200)}`;
-    const at = 920;
+  describe("(c) the cut between parts", () => {
+    const text = words(3000);
+    const [p1, p2] = splitText(text, 1000);
 
-    it("replaces both when longer than each", async () => {
-      const { session } = setup(
-        { names: (n) => (n === 1 ? [PERSON("Ana Silva"), ORG("Lda")] : [ORG("Ana Silva Lda")]) },
-        { maxChars: 1000 },
-      );
+    it("is the smallest offset in the overlap that no detection strictly contains; each piece is its own part's", async () => {
+      // A name that part 1 sees whole and that crosses the start of part 2; part 2 sees only its tail.
+      const s = wordStartFrom(text, p2!.cpStart - 20);
+      const nameStart = s < p2!.cpStart ? s : wordStartFrom(text, p2!.cpStart - 40);
+      expect(nameStart).toBeLessThan(p2!.cpStart);
+      const cut = p2!.cpStart + 10;
+      const name = text.slice(nameStart, cut);
+      const tail = text.slice(p2!.cpStart, cut);
+      const { session, texts } = setup({ names: [PERSON(name), PERSON(tail)] }, { maxChars: 1000 });
       const r = await session.protect(text);
-      const around = r.detections.filter((d) => d.codePointStart >= at && d.codePointEnd <= at + 13);
-      expect(around.map((d) => d.text)).toEqual(["Ana Silva Lda"]);
-      expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva Lda"]);
+      expect(texts().length).toBeGreaterThanOrEqual(3);
+      // piece 1 ends at the cut (the name's end): the name once, whole; part 2's tail before the cut is not used
+      expect(r.detections.filter((d) => d.text === name).map((d) => [d.codePointStart, d.codePointEnd])).toEqual([
+        [nameStart, cut],
+      ]);
+      const tails = r.detections.filter((d) => d.text === tail);
+      expect(tails).toHaveLength(1); // part 1's nested one, kept, entry-less
+      expect(tails[0]!.entityId).not.toMatch(/^\[/);
+      expect(session.placeholders.map((p) => p.text)).toEqual([name]); // part 2's tail token was dropped: no entry
+      expect(r.text).toBe(`${text.slice(0, nameStart)}[PERSON_1]${text.slice(cut)}`);
+      const keys = r.detections.map((d) => `${d.codePointStart}:${d.codePointEnd}`);
+      expect(new Set(keys).size).toBe(keys.length);
       expect(session.restore(r.text)).toBe(text);
     });
 
-    it("is dropped when it is not longer than one of them", async () => {
-      const { session } = setup(
-        { names: (n) => (n === 1 ? [PERSON("Ana Silva"), ORG("Silva Lda")] : [PERSON("Silva")]) },
-        { maxChars: 1000 },
-      );
+    it("a span found in both parts is kept once (part 2's, as the cut is the overlap's start)", async () => {
+      const at = wordStartFrom(text, p2!.cpStart + 20);
+      const name = text.slice(at, wordStartFrom(text, at + 1) - 1);
+      expect(at + cp(name)).toBeLessThan(p1!.cpEnd);
+      const { session } = setup({ names: [ORG(name)] }, { maxChars: 1000 });
       const r = await session.protect(text);
-      expect(r.detections.map((d) => d.text)).toEqual(["Ana Silva", "Silva Lda"]);
-      expect(r.detections.map((d) => d.entityId)).toEqual(["[PERSON_1]", "[PERSON_1]"]);
-      expect(r.text).toBe(`${head}[PERSON_1] ${filler(1200)}`); // as the API itself draws it
+      expect(r.detections.map((d) => [d.codePointStart, d.entityId])).toEqual([[at, "[ORG_1]"]]);
+      expect(r.text).toBe(`${text.slice(0, at)}[ORG_1]${text.slice(at + cp(name))}`);
     });
 
-    it("a span found in both parts is kept once", async () => {
-      const { session } = setup({ names: [PERSON("Ana Silva")] }, { maxChars: 1000 });
-      const r = await session.protect(text);
-      expect(r.detections).toHaveLength(1);
-      expect(r.text).toBe(`${head}[PERSON_1] Lda ${filler(1200)}`);
+    it("a detection over the whole overlap throws the fixed error, map unchanged", async () => {
+      const a = text.slice(wordStartFrom(text, p2!.cpStart - 20), p1!.cpEnd); // part 1 only
+      const b = text.slice(p2!.cpStart + 10, p1!.cpEnd + 5); // part 2 only, over part 1's end
+      const { session, texts } = setup({ names: [ORG(a), ORG(b)] }, { maxChars: 1000 });
+      const err = await expectSdkError(session.protect(text), OpamiProtectError, [a, b]);
+      expect(err.message).toBe(NO_BORDER_MESSAGE);
+      expect(err.mayHaveRun).toBe(true);
+      expect(texts()).toHaveLength(2); // the cut is checked once every part succeeded
+      expect(session.placeholders).toEqual([]);
     });
   });
 
-  describe("(f) the guard", () => {
-    const cases: Array<[string, (n: number, body: import("./helpers/session-api.js").ApiBody) => void]> = [
-      ["a written span with no entry", (_n, b) => { b.placeholders = []; }],
-      [
-        "an entry with no written span",
-        (_n, b) => {
-          b.placeholders.push({ placeholder: "[PERSON_9]", entity_id: "ghost", type: "person.name", text: "Ghost" });
-        },
-      ],
+  describe("(e) the guard", () => {
+    type Edit = (n: number, body: import("./helpers/session-api.js").ApiBody) => void;
+    const cases: Array<[string, Edit]> = [
+      ["a token that is not an entry", (_n, b) => { b.placeholders = []; }],
       ["a changed placeholderText", (_n, b) => { b.placeholder_text += "!"; }],
+      ["a wrong token count", (_n, b) => { b.placeholder_text = b.placeholder_text.replace("[PERSON_1]", "[PERSON_1][PERSON_1]"); }],
+      ["a detection with no token", (_n, b) => { b.placeholder_text = b.placeholder_text.replace("[PERSON_1]", "Ana Silva"); }],
     ];
     it.each(cases)("%s → the fixed OpamiProtectError, map unchanged", async (_name, edit) => {
       const { session } = setup({ names: [PERSON("Ana Silva")], edit });
-      const err = await expectSdkError(session.protect("Hello Ana Silva"), OpamiProtectError);
-      expect((err as OpamiProtectError).message).toBe(GUARD_MESSAGE);
-      expect((err as OpamiProtectError).mayHaveRun).toBe(true);
+      const err = await expectSdkError(session.protect("Hello Ana Silva"), OpamiProtectError, ["Ana Silva"]);
+      expect(err.message).toBe(GUARD_MESSAGE);
+      expect(err.mayHaveRun).toBe(true);
+      expect(session.placeholders).toEqual([]);
+    });
+
+    it("an entry used by no token is not an error and adds no session entry", async () => {
+      const { session } = setup({
+        names: [PERSON("Ana Silva")],
+        edit: (_n, b) => {
+          b.placeholders.push({ placeholder: "[PERSON_9]", entity_id: "ghost", type: "person.name", text: "Ghost" });
+        },
+      });
+      const r = await session.protect("Hello Ana Silva");
+      expect(r.text).toBe("Hello [PERSON_1]");
+      expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
+    });
+
+    it("a mismatch in part 2 throws after both requests; the map is unchanged", async () => {
+      const text = `Ana Silva ${filler(1500)} Ana Silva`;
+      const { session, texts } = setup(
+        { names: [PERSON("Ana Silva")], edit: (n, b) => { if (n === 2) b.placeholder_text += "x"; } },
+        { maxChars: 1000 },
+      );
+      const err = await expectSdkError(session.protect(text), OpamiProtectError, ["Ana Silva"]);
+      expect(err.message).toBe(GUARD_MESSAGE);
+      expect(texts()).toHaveLength(2);
       expect(session.placeholders).toEqual([]);
     });
   });
