@@ -229,18 +229,18 @@ describe("overlapping detections", () => {
     const { session, client } = setup({ names: NAMES });
     const own = await client.protect(TEXT);
     const apiId = (t: string) => own.detections.find((d) => d.text === t)!.entityId;
-    expect((await session.protect("We met Silvana Lda.")).text).toBe("We met [ORG_1].");
+    expect((await session.protect("We said Lda paid.")).text).toBe("We said [ORG_1].");
     const r = await session.protect(TEXT);
     expect(r.text).toBe("[PERSON_1]. Bye [PERSON_2].");
     expect(r.detections.map((d) => [d.text, d.entityId])).toEqual([
       ["Ana Silva", "[PERSON_1]"],
       ["Silva", apiId("Silva")],
-      ["Silvana Lda", apiId("Silvana Lda")], // its spelling is in the map, but it has no part entry
-      ["Lda paid", apiId("Lda paid")],
+      ["Silvana Lda", apiId("Silvana Lda")],
+      ["Lda paid", apiId("Lda paid")], // its spelling is in the map, but it has no part entry
       ["Rui Melo", "[PERSON_2]"],
     ]);
     for (const d of r.detections) expect(TEXT.slice(d.start, d.end)).toBe(d.text);
-    expect(session.placeholders.map((p) => p.text)).toEqual(["Silvana Lda", "Ana Silva", "Rui Melo"]);
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Lda paid", "Ana Silva", "Rui Melo"]);
   });
 
   describe("(c) the cut between parts", () => {
