@@ -20,7 +20,7 @@ afterEach(() => {
 
 type Cls = new (...a: any[]) => unknown;
 
-/** The 14 known codes that are never retried, with their API status (SB-13). */
+/** The 15 known codes that are never retried, with their API status (SB-13). */
 const NOT_RETRIED: ReadonlyArray<readonly [APIErrorCode, number]> = [
   ["unauthorized", 401],
   ["key_expired", 401],
@@ -28,6 +28,7 @@ const NOT_RETRIED: ReadonlyArray<readonly [APIErrorCode, number]> = [
   ["account_blocked", 403],
   ["account_not_active", 403],
   ["forbidden", 403],
+  ["evaluation_cap_reached", 403],
   ["invalid_request", 400],
   ["unknown_model", 400],
   ["unknown_category", 400],

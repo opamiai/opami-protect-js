@@ -10,6 +10,7 @@ export {
   AccountBlockedError,
   AccountNotActiveError,
   ForbiddenError,
+  EvaluationCapReachedError,
   InvalidRequestError,
   UnknownModelError,
   UnknownCategoryError,

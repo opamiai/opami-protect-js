@@ -27,6 +27,7 @@ export type APIErrorCode =
   | "account_blocked"
   | "account_not_active"
   | "forbidden"
+  | "evaluation_cap_reached"
   | "invalid_request"
   | "unknown_model"
   | "unknown_category"
@@ -133,6 +134,15 @@ export class ForbiddenError extends APIError {
   declare readonly code: "forbidden";
   constructor(message: string, init: Omit<APIErrorInit, "code">) {
     super(message, { ...init, code: "forbidden" });
+  }
+}
+
+/** 403 evaluation_cap_reached: the evaluation key has used its character allowance. */
+export class EvaluationCapReachedError extends APIError {
+  override name = "EvaluationCapReachedError";
+  declare readonly code: "evaluation_cap_reached";
+  constructor(message: string, init: Omit<APIErrorInit, "code">) {
+    super(message, { ...init, code: "evaluation_cap_reached" });
   }
 }
 
@@ -278,6 +288,7 @@ export const API_ERROR_CLASSES: Readonly<Record<APIErrorCode, APIErrorClass>> = 
     account_blocked: AccountBlockedError,
     account_not_active: AccountNotActiveError,
     forbidden: ForbiddenError,
+    evaluation_cap_reached: EvaluationCapReachedError,
     invalid_request: InvalidRequestError,
     unknown_model: UnknownModelError,
     unknown_category: UnknownCategoryError,

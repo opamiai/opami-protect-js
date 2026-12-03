@@ -2,6 +2,12 @@
 
 All notable changes to `opami-protect` are listed here, newest first. The package follows [Semantic Versioning](https://semver.org/). While the version is 0.x, a change to the default model or a breaking change to the public API raises at least the minor version. Dropping a supported Node.js line is a breaking change (at least the next minor on 0.x, listed under `### Breaking changes`); adding one is not.
 
+## Unreleased
+
+### Added
+
+- `EvaluationCapReachedError` for the API's `403 evaluation_cap_reached` error, returned when a call would pass an evaluation key's character allowance. It is not retried.
+
 ## 0.1.0 - 2026-12-02
 
 First release.

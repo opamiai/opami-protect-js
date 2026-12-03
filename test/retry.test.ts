@@ -154,8 +154,8 @@ describe("isRetryable", () => {
     FIXTURE_STATUSES.map((status) => [code, status, RETRYABLE.has(`${status} ${code}`)] as const),
   );
 
-  it("the grid covers all 20 classes and all five pairs", () => {
-    expect(grid).toHaveLength(20 * FIXTURE_STATUSES.length);
+  it("the grid covers all 21 classes and all five pairs", () => {
+    expect(grid).toHaveLength(21 * FIXTURE_STATUSES.length);
     expect(grid.filter(([, , expected]) => expected)).toHaveLength(5);
   });
 

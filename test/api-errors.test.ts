@@ -1,4 +1,4 @@
-// TS-23 Point 1 (T-20): APIError, the 20 code classes, API_ERROR_CLASSES and
+// TS-23 Point 1 (T-20): APIError, the 21 code classes, API_ERROR_CLASSES and
 // apiErrorFromResponse. No network: detect() rows use the mock API (T-14).
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import * as sdk from "../src/index.js";
@@ -314,10 +314,10 @@ const pascal = (code: string) =>
 describe("API_ERROR_CLASSES", () => {
   const entries = Object.entries(API_ERROR_CLASSES);
 
-  it("is frozen with a null prototype and 20 keys", () => {
+  it("is frozen with a null prototype and 21 keys", () => {
     expect(Object.isFrozen(API_ERROR_CLASSES)).toBe(true);
     expect(Object.getPrototypeOf(API_ERROR_CLASSES)).toBeNull();
-    expect(Object.keys(API_ERROR_CLASSES)).toHaveLength(20);
+    expect(Object.keys(API_ERROR_CLASSES)).toHaveLength(21);
   });
 
   it.each(entries)("%s → its class", (code, cls) => {

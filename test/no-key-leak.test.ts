@@ -227,6 +227,7 @@ const API_CODE_STATUS: Record<APIErrorCode, number> = {
   account_blocked: 403,
   account_not_active: 403,
   forbidden: 403,
+  evaluation_cap_reached: 403,
   invalid_request: 400,
   unknown_model: 400,
   unknown_category: 400,
