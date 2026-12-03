@@ -170,3 +170,25 @@ export async function expectSdkError<T>(
   assertNoSecrets(err, secrets);
   return err;
 }
+
+/**
+ * For values that are meant to be printed, not thrown (T-83: a `Session`): fails when `String(value)`, a template
+ * literal or `util.inspect` (hidden properties, any depth, getters) shows one of `secrets`. `JSON.stringify` is
+ * left out on purpose: `session.toJSON()` is the documented way to get the real details for storing.
+ */
+export function assertPrintsNoSecrets(value: unknown, secrets: string[]): void {
+  const shown: CollectedText[] = [
+    { where: "String(value)", text: tryString(() => String(value)) ?? "" },
+    { where: "`${value}`", text: tryString(() => `${value as string}`) ?? "" },
+    { where: "util.inspect(value)", text: tryString(() => inspect(value)) ?? "" },
+    {
+      where: "util.inspect(value, { showHidden, depth: Infinity, getters })",
+      text: tryString(() => inspect(value, { showHidden: true, depth: Infinity, getters: true })) ?? "",
+    },
+  ];
+  const leaks: string[] = [];
+  for (const { where, text } of shown) {
+    for (const s of secrets) if (text.includes(s)) leaks.push(`  - ${JSON.stringify(s)} found in ${where}`);
+  }
+  if (leaks.length > 0) throw new Error(`Secret shown when printing a value (see test/helpers/leak-scan.ts):\n${leaks.join("\n")}`);
+}

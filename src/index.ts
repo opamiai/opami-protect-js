@@ -45,3 +45,5 @@ export type {
   Replacement,
 } from "./detect-types.js";
 export type { ProtectOptions, ProtectResult } from "./protect.js";
+export { Session } from "./session.js";
+export type { SessionOptions, SessionProtectResult, SessionData } from "./session.js";

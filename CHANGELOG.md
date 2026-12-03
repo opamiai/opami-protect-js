@@ -6,6 +6,7 @@ All notable changes to `opami-protect` are listed here, newest first. The packag
 
 ### Added
 
+- `client.session()` and `Session`: a placeholder map kept in your own process, for long texts (split into overlapping parts of at most `maxChars` code points, default 20,000) and many documents. Labels are linked by exact spelling across parts and calls, `session.restore()` uses the merged map, and `toJSON()` / `Session.fromJSON()` store and load it. The map is never sent to Opami.
 - `EvaluationCapReachedError` for the API's `403 evaluation_cap_reached` error, returned when a call would pass an evaluation key's character allowance. It is not retried.
 
 ## 0.1.0 - 2026-12-02

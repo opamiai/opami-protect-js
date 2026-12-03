@@ -68,7 +68,7 @@ You can also call `client.detect()` with `output: "placeholders"`. Send `result.
 
 `restore(text, placeholders)` is a plain function. It needs no client, and it sends nothing over the network.
 
-**Keep the result.** The API keeps nothing, and the SDK keeps nothing.
+**Keep the result.** The API keeps nothing, and `protect()` keeps nothing. (Only an opt-in `Session`, below, keeps a map, in your own process.)
 
 - To restore later, keep the result of `protect()`, or at least its `placeholders`.
 - `placeholders` holds the real details, so store it as carefully as the original text.
@@ -91,6 +91,35 @@ Rules:
 `restore` works with `output: "placeholders"` only. It does not apply to `output: "replace"`.
 
 **Limit: first mention.** Each placeholder carries the text of the entity's first mention, so every mention comes back in that form. If the source said "José Silva" and later "José", both come back as "José Silva".
+
+### Long texts and many documents
+
+A `Session` keeps one placeholder map in your own process, so labels stay the same across a long text and across many documents.
+
+```ts
+const session = client.session(); // no request
+
+const a = await session.protect(longContract); // split into parts when it is long
+const b = await session.protect(followUpEmail); // "José Silva" keeps the label it got in the contract
+const answer = await yourLlm(`${a.text}\n\n${b.text}`);
+session.restore(answer); // restores with the merged map
+```
+
+- **Splitting.** A text longer than `maxChars` (default 20,000 Unicode code points, the API's limit; `client.session({ maxChars })`, 1,000 to 1,000,000) is split at a paragraph, else a sentence, else a space. Parts overlap by 100 to 200 characters, so a name on a border is found whole; detections found twice in the overlap are kept once. The overlap is billed (about 1% of a long text). A text under the limit is sent as one request. Parts that are only whitespace are not sent. If the API still answers 413 `text_too_long`, the session halves `maxChars` (not below 1,000), splits the rest again and keeps the lower value.
+- **Linking is by exact spelling.** A value the session has seen keeps its label; a new value gets the next free number. "Ana Silva" in one part and "Dr. Silva" in another can stay two labels. Different texts never share a label, so restoring never puts the wrong name back.
+- **Results.** `text` is the whole document with session placeholders; `detections` have offsets into the original document and the session label as `entityId`; `usage` is summed over the parts; `requestIds` has one id per part that succeeded.
+- **The map never leaves your process.** Each part is an ordinary `detect` request with output `"placeholders"`; no request carries the map, an earlier label or a session field.
+- **One session per document set and per end customer.** Never share a session across tenants: restoring with a shared map could put one tenant's people into another's answer.
+- **Errors.** If a part fails, its error is rethrown unchanged and the map is not changed; the earlier parts of that call were billed. An abort stops the call before the next part. Calls on one session run one after another, in call order.
+- **`idempotencyKey`** is a prefix: each request of the call sends `<key>:1`, `<key>:2` and so on, so the key must be 1 to 240 characters. Without a key, each part gets its own random key. The key protects the retries of one request, not a re-run of the whole call: on the cloud API, re-running a call with the same key fails at part 1 with `IdempotencyKeyReusedError`. Re-run with a new key; the parts that succeeded before are billed again. (On-premise has no `idempotency_key_reused`.)
+- **Storing.** `session.toJSON()` (and so `JSON.stringify(session)`) holds the real details: store it as carefully as the original text. `Session.fromJSON(client, data)` continues the numbering and linking. `console.log(session)` shows only the number of entries.
+
+```ts
+import { Session } from "opami-protect";
+
+await saveSomewhereSafe(JSON.stringify(session));
+const again = Session.fromJSON(client, JSON.parse(await loadIt()));
+```
 
 ### Replace (beta)
 

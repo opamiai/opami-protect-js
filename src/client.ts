@@ -16,6 +16,7 @@ import type {
 import { APIConnectionError, CONNECTION_FAILED_MESSAGE, customerSecrets, OpamiProtectError, toLeakSafe } from "./errors.js";
 import { toProtectDetectParams, toProtectResult } from "./protect.js";
 import type { ProtectOptions, ProtectResult } from "./protect.js";
+import { createSession, type Session, type SessionOptions } from "./session.js";
 import { buildRequestHeaders, resolveDefaultHeaders, type DefaultHeaders } from "./request-headers.js";
 import { resolveMaxRetries, withRetries } from "./retry.js";
 import { resolveCallTimeout, resolveTimeoutOption, startAttemptTimer } from "./timeout.js";
@@ -202,6 +203,17 @@ export class OpamiProtect {
       // never options.signal or the text argument: the holder has what #detect sent (TS-13 section 5a, TS-25)
       throw this.#leakSafe(err, sent.signal, customerSecrets(sent));
     }
+  }
+
+  /**
+   * Starts a client-side Session (no request, no I/O): a placeholder map held in your own process, so labels stay
+   * the same across long texts (split into overlapping parts of at most `maxChars` code points, default 20,000)
+   * and across many documents. Linking is by exact spelling. The map is never sent to Opami. See `Session`.
+   *
+   * @throws {RangeError} when `maxChars` is not an integer from 1,000 to 1,000,000.
+   */
+  session(options?: SessionOptions | null): Session {
+    return createSession(this, options);
   }
 
   /**

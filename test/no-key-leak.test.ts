@@ -581,8 +581,10 @@ const METHOD_ROWS: Record<string, (c: OpamiProtect) => Promise<unknown>> = {
   protect: (c) => c.protect("hi"),
 };
 
-/** Synchronous methods that do no I/O, each with a one-line reason. Empty today. */
-const NON_IO_METHODS: Record<string, string> = {};
+/** Synchronous methods that do no I/O, each with a one-line reason. */
+const NON_IO_METHODS: Record<string, string> = {
+  session: "builds a Session in memory; its requests go through protect() (see the Session.prototype block)",
+};
 
 describe("method coverage", () => {
   it.each(Object.entries(METHOD_ROWS))("%s: a fetch rejecting with the key → APIConnectionError, no leak", async (_name, call) => {
@@ -603,5 +605,40 @@ describe("method coverage", () => {
     expect(missing, `public methods with no METHOD_ROWS or NON_IO_METHODS entry: ${missing.join(", ")}`).toEqual([]);
     expect(stale, `METHOD_ROWS/NON_IO_METHODS entries that are no longer methods: ${stale.join(", ")}`).toEqual([]);
     for (const [m, reason] of Object.entries(NON_IO_METHODS)) expect(reason.trim(), m).not.toBe("");
+  });
+});
+
+/** Session.prototype (T-83): its one I/O method goes through client.protect(); the others do no I/O. */
+const SESSION_IO_METHODS: Record<string, (s: sdk.Session) => Promise<unknown>> = {
+  protect: (s) => s.protect("hi"),
+};
+const SESSION_NON_IO_METHODS: Record<string, string> = {
+  restore: "pure string replace with the in-memory map",
+  toJSON: "returns the in-memory map; holds no key",
+};
+
+describe("Session method coverage", () => {
+  it.each(Object.entries(SESSION_IO_METHODS))("%s: a fetch rejecting with the key → APIConnectionError, no leak", async (_name, call) => {
+    const s = client(rejecting(new TypeError(`fetch failed: ${BEARER}`))).session();
+    await expectSdkError(call(s), sdk.APIConnectionError);
+  });
+
+  it("every public Session method is listed, and no entry is stale", () => {
+    const proto = sdk.Session.prototype;
+    const methods = Object.getOwnPropertyNames(proto).filter((k) => {
+      if (k === "constructor") return false;
+      const d = Object.getOwnPropertyDescriptor(proto, k);
+      return d !== undefined && "value" in d && typeof d.value === "function";
+    });
+    const listed = new Set([...Object.keys(SESSION_IO_METHODS), ...Object.keys(SESSION_NON_IO_METHODS)]);
+    expect(methods.filter((m) => !listed.has(m))).toEqual([]);
+    expect([...listed].filter((m) => !methods.includes(m))).toEqual([]);
+  });
+
+  it("a Session never shows the key: inspect, String, JSON", () => {
+    const s = client(rejecting(new Error("unused"))).session();
+    assertNoSecrets(s);
+    expect(inspect(s, { showHidden: true, depth: Infinity })).not.toContain(TEST_API_KEY);
+    expect(JSON.stringify(s)).not.toContain(TEST_API_KEY);
   });
 });
