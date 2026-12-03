@@ -105,7 +105,7 @@ const client = new OpamiProtect(); // reads OPAMI_API_KEY
 const session = client.session(); // no request
 
 const longContract = "…"; // more than 20,000 characters
-const followUpEmail = "Hi José, please check the contract.";
+const followUpEmail = "Hi José Silva, please check the contract.";
 
 const a = await session.protect(longContract); // split into parts when it is long
 const b = await session.protect(followUpEmail); // "José Silva" keeps the label it got in the contract
@@ -124,7 +124,7 @@ console.log(session.restore(answer)); // puts the real details back, with the me
 - **One session per document set and per end customer.** Never share a session across tenants: restoring with a shared map could put one tenant's people into another's answer.
 - **Errors.** If a part fails, the call throws its error unchanged and the session is unchanged (the map is not changed); the earlier parts of that call were billed. An abort stops the call before the next part. Calls on one session run one after another, in call order.
 - **`idempotencyKey`** is a prefix: each request of the call sends `<key>:1`, `<key>:2` and so on, so the key must be 1 to 240 characters. Without a key, each part gets its own random key. The key protects the retries of one request, not a re-run of the whole call: on the cloud API, re-running a call with the same key fails at part 1 with `IdempotencyKeyReusedError`. Re-run with a new key; the parts that succeeded before are billed again. (On-premise has no `idempotency_key_reused`.)
-- **Storing.** `session.toJSON()` (and so `JSON.stringify(session)`) holds the real details: store it as carefully as the original text. `Session.fromJSON(client, data)` continues the numbering and linking. `console.log(session)` shows only the number of entries.
+- **Storing.** `session.toJSON()` (and so `JSON.stringify(session)`) holds the real details: store it as carefully as the original text. The API keeps nothing: if you lose the session, you cannot restore. `Session.fromJSON(client, data)` continues the numbering and linking. `console.log(session)` shows only the number of entries.
 
 ```ts
 import { Session } from "opami-protect";

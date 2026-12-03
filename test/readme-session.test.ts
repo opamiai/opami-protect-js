@@ -28,6 +28,7 @@ describe("README: Long texts and many documents", () => {
     "never leaves your process",
     "Never share a session across tenants",
     "store it as carefully as the original text",
+    "The API keeps nothing",
     "IdempotencyKeyReusedError",
     "On-premise has no `idempotency_key_reused`",
     "the map is not changed",
