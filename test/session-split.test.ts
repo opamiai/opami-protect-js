@@ -8,6 +8,7 @@ import {
   splitText,
   type Part,
 } from "../src/session-split.js";
+import { expectSdkError } from "./helpers/leak-scan.js";
 
 const cpLen = (s: string) => Array.from(s).length;
 
@@ -115,11 +116,11 @@ describe("splitText", () => {
     expect(parts.at(-1)!.blank).toBe(false);
   });
 
-  it("maxChars must be an integer from 1,000 to 1,000,000", () => {
+  it("maxChars must be an integer from 1,000 to 1,000,000", async () => {
     expect(DEFAULT_SESSION_MAX_CHARS).toBe(20_000);
     for (const ok of [1000, 20_000, 1_000_000]) expect(checkMaxChars(ok)).toBe(ok);
     for (const bad of [999, 1_000_001, 1000.5, NaN, Infinity, "2000", null, 0, -1]) {
-      expect(() => checkMaxChars(bad)).toThrow(new RangeError(MAX_CHARS_MESSAGE));
+      expect((await expectSdkError(() => checkMaxChars(bad), RangeError)).message).toBe(MAX_CHARS_MESSAGE);
     }
   });
 });

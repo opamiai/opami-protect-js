@@ -13,6 +13,7 @@ import {
 } from "../src/index.js";
 import { GUARD_MESSAGE, KEY_LENGTH_MESSAGE } from "../src/session.js";
 import { MAX_CHARS_MESSAGE, splitText } from "../src/session-split.js";
+import { expectSdkError } from "./helpers/leak-scan.js";
 import { clientWith, UUID4_RE } from "./helpers/mock-api.js";
 import { errorResponse, fakeApi, filler, type KnownName } from "./helpers/session-api.js";
 
@@ -43,7 +44,7 @@ function checkResult(text: string, result: Awaited<ReturnType<Session["protect"]
 
 describe("acceptance", () => {
   it("1. a 60,000-character text with the same name on page 1 and page 3: one label, exact restore", async () => {
-    const page = (n: number) => `${filler(22_000, `café😀${n}`)}. `;
+    const page = (n: number) => `${filler(24_000, `café😀${n}`)}. `;
     const text = `Olá José Antônio 😀, ${page(1)}${page(2)} De novo José Antônio, ação! ${page(3)} Fim.`;
     expect(cp(text)).toBeGreaterThan(60_000);
     const { session, texts } = setup({ names: [PERSON("José Antônio")] });
@@ -268,8 +269,7 @@ describe("overlapping detections", () => {
     ];
     it.each(cases)("%s → the fixed OpamiProtectError, map unchanged", async (_name, edit) => {
       const { session } = setup({ names: [PERSON("Ana Silva")], edit });
-      const err = await session.protect("Hello Ana Silva").catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(OpamiProtectError);
+      const err = await expectSdkError(session.protect("Hello Ana Silva"), OpamiProtectError);
       expect((err as OpamiProtectError).message).toBe(GUARD_MESSAGE);
       expect((err as OpamiProtectError).mayHaveRun).toBe(true);
       expect(session.placeholders).toEqual([]);
@@ -303,7 +303,7 @@ describe("413 and part errors", () => {
 
   it("a 413 at maxChars 1,000 is rethrown", async () => {
     const { session } = setup({ names: [], maxChars: 500 }, { maxChars: 1000 });
-    await expect(session.protect(filler(800))).rejects.toBeInstanceOf(TextTooLongError);
+    await expectSdkError(session.protect(filler(800)), TextTooLongError);
     expect(session.toJSON().maxChars).toBe(1000);
   });
 
@@ -314,7 +314,7 @@ describe("413 and part errors", () => {
     );
     await session.protect("Ana Silva");
     const before = session.toJSON();
-    await expect(session.protect(`Rui ${filler(4000)}`)).rejects.toBeInstanceOf(RequestTooLargeError);
+    await expectSdkError(session.protect(`Rui ${filler(4000)}`), RequestTooLargeError);
     expect(session.toJSON()).toEqual(before);
   });
 
@@ -324,7 +324,7 @@ describe("413 and part errors", () => {
       { maxChars: 1000 },
     );
     await session.protect("Ana Silva"); // request 1
-    await expect(session.protect(`Rui Melo ${filler(1500)}`)).rejects.toBeInstanceOf(OpamiProtectError); // 2 ok, 3 fails
+    await expectSdkError(session.protect(`Rui Melo ${filler(1500)}`), OpamiProtectError); // 2 ok, 3 fails
     expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
     expect((await session.protect("Rui Melo")).text).toBe("[PERSON_2]");
   });
@@ -362,14 +362,14 @@ describe("413 and part errors", () => {
       { maxChars: 1000 },
     );
     // the abort lands while request 1 is answered: request 1's own response may or may not be used, but no part 2
-    await expect(session.protect(filler(2500), { signal: controller.signal })).rejects.toBe(reason);
+    expect(await expectSdkError(session.protect(filler(2500), { signal: controller.signal }), Error)).toBe(reason);
     expect(api.requests).toHaveLength(1);
     expect(session.placeholders).toEqual([]);
   });
 
   it("non-string text: the same OpamiProtectError as protect(), before any request", async () => {
     const { session, api } = setup({ names: [] });
-    await expect(session.protect(42 as unknown as string)).rejects.toBeInstanceOf(OpamiProtectError);
+    await expectSdkError(session.protect(42 as unknown as string), OpamiProtectError);
     expect(api.requests).toHaveLength(0);
   });
 });
@@ -415,9 +415,8 @@ describe("idempotencyKey", () => {
     const before = session.toJSON();
     const sent = api.requests.length;
     for (const bad of ["x".repeat(241), "y".repeat(255), ""]) {
-      const err = await session.protect("Ana Silva", { idempotencyKey: bad }).catch((e: unknown) => e);
-      expect(err).toEqual(new RangeError(KEY_LENGTH_MESSAGE));
-      if (bad !== "") expect((err as Error).message).not.toContain(bad);
+      const err = await expectSdkError(session.protect("Ana Silva", { idempotencyKey: bad }), RangeError, bad === "" ? [] : [bad]);
+      expect(err.message).toBe(KEY_LENGTH_MESSAGE);
     }
     expect(api.requests).toHaveLength(sent);
     expect(session.toJSON()).toEqual(before);
@@ -433,11 +432,11 @@ describe("idempotencyKey", () => {
     });
     const session = clientWith(fake.api).session({ maxChars: 1000 });
     const text = `Ana Silva ${filler(1500)}`;
-    await expect(session.protect(text, { idempotencyKey: "run" })).rejects.toBeInstanceOf(OpamiProtectError);
+    await expectSdkError(session.protect(text, { idempotencyKey: "run" }), OpamiProtectError);
     expect(session.placeholders).toEqual([]);
     failPart2 = false;
     const sent = fake.api.requests.length;
-    await expect(session.protect(text, { idempotencyKey: "run" })).rejects.toBeInstanceOf(IdempotencyKeyReusedError);
+    await expectSdkError(session.protect(text, { idempotencyKey: "run" }), IdempotencyKeyReusedError);
     expect(fake.keys().slice(sent)).toEqual(["run:1"]);
     expect(session.placeholders).toEqual([]);
     const ok = await session.protect(text, { idempotencyKey: "run-2" });
@@ -476,9 +475,9 @@ describe("blank parts", () => {
 
   it("(n) a one-part blank text and a multi-part all-whitespace text each send one request and reject with InvalidTextError", async () => {
     const { session, texts } = setup({ names: [] }, { maxChars: 1000 });
-    await expect(session.protect("   ")).rejects.toBeInstanceOf(InvalidTextError);
+    await expectSdkError(session.protect("   "), InvalidTextError);
     expect(texts()).toEqual(["   "]);
-    await expect(session.protect(" ".repeat(5000))).rejects.toBeInstanceOf(InvalidTextError);
+    await expectSdkError(session.protect(" ".repeat(5000)), InvalidTextError);
     expect(texts()).toHaveLength(2);
     expect(cp(texts()[1]!)).toBeLessThanOrEqual(1000);
     expect(session.placeholders).toEqual([]);
@@ -502,7 +501,7 @@ describe("storing and loading", () => {
     expect(s1.placeholders).toHaveLength(2); // independent
   });
 
-  it("fromJSON refuses bad data with a TypeError naming only the field or index", () => {
+  it("fromJSON refuses bad data with a TypeError naming only the field or index", async () => {
     const client = new OpamiProtect({ apiKey: "opk_x", fetch: async () => new Response("") });
     const entry = (placeholder: string, text: string) => ({ placeholder, entityId: placeholder, type: "t", text });
     const bad: Array<[unknown, string]> = [
@@ -517,24 +516,24 @@ describe("storing and loading", () => {
       [{ version: 1, maxChars: 1000, placeholders: [entry("[A_1]", "Ana"), entry("[A_2]", "Ana")] }, "session: placeholders[1] repeats a text"],
     ];
     for (const [data, message] of bad) {
-      expect(() => Session.fromJSON(client, data as SessionData)).toThrow(new TypeError(message));
+      expect((await expectSdkError(() => Session.fromJSON(client, data as SessionData), TypeError, ["Ana", "Rui"])).message).toBe(message);
     }
-    expect(() => Session.fromJSON({} as OpamiProtect, { version: 1, maxChars: 1000, placeholders: [] })).toThrow(TypeError);
+    await expectSdkError(() => Session.fromJSON({} as OpamiProtect, { version: 1, maxChars: 1000, placeholders: [] }), TypeError);
   });
 
-  it("client.session() checks maxChars with the fixed RangeError", () => {
+  it("client.session() checks maxChars with the fixed RangeError", async () => {
     const client = new OpamiProtect({ apiKey: "opk_x", fetch: async () => new Response("") });
     for (const bad of [999, 1_000_001, 1500.5, "2000"]) {
-      expect(() => client.session({ maxChars: bad as number })).toThrow(new RangeError(MAX_CHARS_MESSAGE));
+      expect((await expectSdkError(() => client.session({ maxChars: bad as number }), RangeError)).message).toBe(MAX_CHARS_MESSAGE);
     }
     expect(client.session().toJSON()).toEqual({ version: 1, maxChars: 20_000, placeholders: [] });
     expect(client.session({ maxChars: 1000 }).toJSON().maxChars).toBe(1000);
   });
 
-  it("new Session() is not public", () => {
+  it("new Session() is not public", async () => {
     const client = new OpamiProtect({ apiKey: "opk_x", fetch: async () => new Response("") });
     const Ctor = Session as unknown as new (...a: unknown[]) => Session;
-    expect(() => new Ctor(Symbol("OpamiProtectSession"), client, 1000)).toThrow(TypeError);
+    await expectSdkError(() => new Ctor(Symbol("OpamiProtectSession"), client, 1000), TypeError);
   });
 
   it("placeholders is a fresh copy", async () => {
