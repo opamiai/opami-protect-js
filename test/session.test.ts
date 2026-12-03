@@ -289,7 +289,7 @@ describe("overlapping detections", () => {
       const err = await expectSdkError(session.protect(text), OpamiProtectError, [a, b]);
       expect(err.message).toBe(NO_BORDER_MESSAGE);
       expect(err.mayHaveRun).toBe(true);
-      expect(texts()).toHaveLength(2); // the cut is checked once every part succeeded
+      expect(texts()).toHaveLength(splitText(text, 1000).length); // the cut is checked once every part succeeded
       expect(session.placeholders).toEqual([]);
     });
   });
