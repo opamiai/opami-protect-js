@@ -14,6 +14,13 @@ describe("README: Long texts and many documents", () => {
     expect(README.indexOf("### ", placeholders + 4)).toBe(session);
   });
 
+  it("has the required words, the 240 limit, and no anonymity claim", () => {
+    for (const w of ["20,000", "TextTooLongError", "client.session(", "session.protect(", "session.restore(", "Session.fromJSON(", "1%", "billed", "IdempotencyKeyReusedError", "240", "tenants"]) {
+      expect(section).toContain(w);
+    }
+    expect(section).not.toMatch(/anonymi[sz]ed|anonymity|anonymous/i);
+  });
+
   it.each([
     "exact spelling",
     '"Ana Silva" in one part and "Dr. Silva" in another can stay two labels',
@@ -24,6 +31,7 @@ describe("README: Long texts and many documents", () => {
     "IdempotencyKeyReusedError",
     "On-premise has no `idempotency_key_reused`",
     "the map is not changed",
+    "the session is unchanged",
   ])("says %s", (phrase) => {
     expect(section).toContain(phrase);
   });

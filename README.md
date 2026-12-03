@@ -94,15 +94,27 @@ Rules:
 
 ### Long texts and many documents
 
-A `Session` keeps one placeholder map in your own process, so labels stay the same across a long text and across many documents.
+One API call takes up to 20,000 characters. Above that, the API answers `TextTooLongError` (413). A `Session` splits a longer text for you and keeps one placeholder map in your own process, so the same detail gets the same placeholder in every part and every document of the session.
+
+`client.session()` splits longer texts at paragraph or sentence borders with a short overlap and sends each part. The overlap adds about 1% to the characters billed.
 
 ```ts
+import { OpamiProtect } from "opami-protect";
+
+const client = new OpamiProtect(); // reads OPAMI_API_KEY
 const session = client.session(); // no request
+
+const longContract = "…"; // more than 20,000 characters
+const followUpEmail = "Hi José, please check the contract.";
 
 const a = await session.protect(longContract); // split into parts when it is long
 const b = await session.protect(followUpEmail); // "José Silva" keeps the label it got in the contract
-const answer = await yourLlm(`${a.text}\n\n${b.text}`);
-session.restore(answer); // restores with the merged map
+
+// Send only the protected text to your LLM.
+const llmText = `${a.text}\n\n${b.text}`;
+const answer: string = llmText; // replace with your own LLM call
+
+console.log(session.restore(answer)); // puts the real details back, with the merged map
 ```
 
 - **Splitting.** A text longer than `maxChars` (default 20,000 Unicode code points, the API's limit; `client.session({ maxChars })`, 1,000 to 1,000,000) is split at a paragraph, else a sentence, else a space. Parts overlap by 100 to 200 characters, so a name on a border is found whole. The session cuts each overlap where no detection is split and uses each part's own placeholder text up to the cut, so nothing in the overlap is counted twice. The overlap is billed (about 1% of a long text). A text under the limit is sent as one request. Parts that are only whitespace are not sent. If the API still answers 413 `text_too_long`, the session halves `maxChars` (not below 1,000), splits the rest again and keeps the lower value.
@@ -110,7 +122,7 @@ session.restore(answer); // restores with the merged map
 - **Results.** `text` is the whole document with session placeholders; `detections` have offsets into the original document and the session label as `entityId`; `usage` is summed over the parts; `requestIds` has one id per part that succeeded.
 - **The map never leaves your process.** Each part is an ordinary `detect` request with output `"placeholders"`; no request carries the map, an earlier label or a session field.
 - **One session per document set and per end customer.** Never share a session across tenants: restoring with a shared map could put one tenant's people into another's answer.
-- **Errors.** If a part fails, its error is rethrown unchanged and the map is not changed; the earlier parts of that call were billed. An abort stops the call before the next part. Calls on one session run one after another, in call order.
+- **Errors.** If a part fails, the call throws its error unchanged and the session is unchanged (the map is not changed); the earlier parts of that call were billed. An abort stops the call before the next part. Calls on one session run one after another, in call order.
 - **`idempotencyKey`** is a prefix: each request of the call sends `<key>:1`, `<key>:2` and so on, so the key must be 1 to 240 characters. Without a key, each part gets its own random key. The key protects the retries of one request, not a re-run of the whole call: on the cloud API, re-running a call with the same key fails at part 1 with `IdempotencyKeyReusedError`. Re-run with a new key; the parts that succeeded before are billed again. (On-premise has no `idempotency_key_reused`.)
 - **Storing.** `session.toJSON()` (and so `JSON.stringify(session)`) holds the real details: store it as carefully as the original text. `Session.fromJSON(client, data)` continues the numbering and linking. `console.log(session)` shows only the number of entries.
 
