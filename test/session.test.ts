@@ -270,7 +270,7 @@ describe("overlapping detections", () => {
       ]);
       const tails = r.detections.filter((d) => d.text === tail);
       expect(tails).toHaveLength(1); // part 1's nested one, kept, entry-less
-      expect(tails[0]!.entityId).not.toMatch(/^\[/);
+      expect(tails[0]!.entityId).toBe("[PERSON_1]"); // the covering interval's session label (thread 8173, option A)
       expect(session.placeholders.map((p) => p.text)).toEqual([name]); // part 2's tail token was dropped: no entry
       expect(r.text).toBe(`${text.slice(0, nameStart)}[PERSON_1]${text.slice(cut)}`);
       const keys = r.detections.map((d) => `${d.codePointStart}:${d.codePointEnd}`);
