@@ -225,22 +225,28 @@ describe("overlapping detections", () => {
     ]);
   });
 
-  it("(b)(d) entry-less detections are kept, keep the API's entityId and add no entry; none of one part is removed", async () => {
+  it("(b)(d) entry-less detections are kept, take the covering interval's session label and add no entry", async () => {
     const { session, client } = setup({ names: NAMES });
-    const own = await client.protect(TEXT);
-    const apiId = (t: string) => own.detections.find((d) => d.text === t)!.entityId;
+    expect((await client.protect(TEXT)).text).toBe("[PERSON_1]. Bye [PERSON_2].");
     expect((await session.protect("We said Lda paid.")).text).toBe("We said [ORG_1].");
+    const before = session.placeholders.map((p) => p.placeholder);
     const r = await session.protect(TEXT);
     expect(r.text).toBe("[PERSON_1]. Bye [PERSON_2].");
+    // Silva, Silvana Lda and Lda paid have no part entry: each takes the label of the merged 0..20 interval,
+    // never the API's part-local id (Greg, thread 8173, option A), even "Lda paid", which is [ORG_1] elsewhere.
     expect(r.detections.map((d) => [d.text, d.entityId])).toEqual([
       ["Ana Silva", "[PERSON_1]"],
-      ["Silva", apiId("Silva")],
-      ["Silvana Lda", apiId("Silvana Lda")],
-      ["Lda paid", apiId("Lda paid")], // its spelling is in the map, but it has no part entry
+      ["Silva", "[PERSON_1]"],
+      ["Silvana Lda", "[PERSON_1]"],
+      ["Lda paid", "[PERSON_1]"],
       ["Rui Melo", "[PERSON_2]"],
     ]);
     for (const d of r.detections) expect(TEXT.slice(d.start, d.end)).toBe(d.text);
+    const map = new Set(session.placeholders.map((p) => p.placeholder));
+    for (const d of r.detections) expect(map.has(d.entityId)).toBe(true);
+    // No entry for the entry-less ones: only Ana Silva and Rui Melo were added.
     expect(session.placeholders.map((p) => p.text)).toEqual(["Lda paid", "Ana Silva", "Rui Melo"]);
+    expect(session.placeholders.map((p) => p.placeholder)).toEqual([...before, "[PERSON_1]", "[PERSON_2]"]);
   });
 
   describe("(c) the cut between parts", () => {

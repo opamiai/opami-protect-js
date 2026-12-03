@@ -47,7 +47,7 @@ export interface SessionProtectResult {
    * The detections kept after the parts were merged, sorted by position. Offsets index the ORIGINAL document
    * (`start`/`end` in UTF-16, `codePointStart`/`codePointEnd` as the API counts), and `entityId` is the session
    * label (for example `"[PERSON_1]"`). A detection the API wrote no placeholder entry for (its span was inside
-   * another one) keeps the API's `entityId` and adds nothing to the map.
+   * another one) gets the session label of the placeholder that covers it in `text` and adds nothing to the map.
    */
   detections: Detection[];
   /** Summed over the parts sent (the overlap between parts is billed, about 1% of a long text). */
@@ -264,6 +264,8 @@ function mergeParts(text: string, parts: readonly DonePart[], map: MapView): Mer
   const order: Placeholder[] = [];
   const inText = new Set<string>();
   const out: string[] = [];
+  // The session label of each interval kept in its piece, for step 6.
+  const labels: Map<ReadInterval, string>[] = parts.map(() => new Map<ReadInterval, string>());
   parts.forEach(({ part }, k) => {
     let pos = cuts[k]!;
     for (const iv of intervals[k]!) {
@@ -286,24 +288,33 @@ function mergeParts(text: string, parts: readonly DonePart[], map: MapView): Mer
         inText.add(entry.placeholder);
         order.push(entry);
       }
+      labels[k]!.set(iv, entry.placeholder);
       out.push(cps.slice(pos, start).join(""), entry.placeholder);
       pos = iv.end + part.cpStart;
     }
     out.push(cps.slice(pos, cuts[k + 1]).join(""));
   });
 
-  // Step 6: the detections of every piece; entry-less ones keep the API's entityId and add no entry.
+  // Step 6: the detections of every piece. A detection with no part entry, or whose entry's text has no session
+  // label (its token is only in a dropped overlap), takes the session label of the interval that covers it
+  // (Greg, thread 8173, option A); it never keeps the API's part-local entityId and adds no entry.
   const detections: Detection[] = [];
   parts.forEach(({ result }, k) => {
     if (result === undefined) return;
     const entries = new Map<string, Placeholder>();
     for (const e of result.placeholders) if (!entries.has(e.entityId)) entries.set(e.entityId, e);
-    for (const d of shifted[k]!) {
-      if (!inPiece(k, d.codePointStart)) continue;
+    shifted[k]!.forEach((d, i) => {
+      if (!inPiece(k, d.codePointStart)) return;
       const entry = entries.get(d.entityId);
-      const label = entry === undefined ? undefined : lookup(entry.text)?.placeholder;
-      detections.push(label === undefined ? d : { ...d, entityId: label });
-    }
+      let label = entry === undefined ? undefined : lookup(entry.text)?.placeholder;
+      if (label === undefined) {
+        const local = result.detections[i]!;
+        const iv = intervals[k]!.find((v) => v.start <= local.codePointStart && local.codePointEnd <= v.end);
+        label = iv === undefined ? undefined : labels[k]!.get(iv);
+        if (label === undefined) throw guardFail();
+      }
+      detections.push({ ...d, entityId: label });
+    });
   });
   detections.sort((a, b) => a.codePointStart - b.codePointStart || a.codePointEnd - b.codePointEnd);
 
