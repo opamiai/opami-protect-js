@@ -353,6 +353,26 @@ function isAborted(signal: unknown): signal is AbortSignal {
 const noop = (): void => undefined;
 
 /**
+ * Waits for `prev` (the earlier calls on a session), or rejects with `signal.reason` as soon as the signal aborts.
+ * The abort listener is removed when the wait ends either way. A non-`AbortSignal` value is ignored.
+ */
+function waitTurn(prev: Promise<unknown>, signal: unknown): Promise<unknown> {
+  if (typeof AbortSignal === "undefined" || !(signal instanceof AbortSignal)) return prev;
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- rejects with exactly signal.reason by contract (R-48)
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void prev.then(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(undefined);
+    });
+  });
+}
+
+/**
  * A placeholder map held in your own process, for long texts and for many documents that should share labels.
  * Create one with `client.session()` (or `Session.fromJSON()` from stored data).
  *
@@ -395,7 +415,8 @@ export class Session {
    * (the parts that succeeded before are billed again). On-premise has no `idempotency_key_reused`.
    *
    * If a part fails, its error is rethrown unchanged and the map is not changed; the earlier parts of the call
-   * were billed. Aborting the signal stops the call before the next part, with `signal.reason`.
+   * were billed. Aborting the signal stops the call before the next part, or, while the call still waits for
+   * earlier calls on this session, at once; it rejects with `signal.reason` and sends nothing more.
    */
   async protect(text: string, options?: ProtectOptions | null): Promise<SessionProtectResult> {
     // Synchronous up to the queue: the checks run before any request, and the call takes its place at once.
@@ -403,8 +424,13 @@ export class Session {
     const keyPrefix = readKeyPrefix(options);
     const base: Record<string, unknown> = { ...(options ?? {}) };
     delete base["idempotencyKey"];
-    const run = this.#queue.then(() => this.#protect(text, base, keyPrefix));
-    this.#queue = run.then(noop, noop);
+    const signal = options?.signal;
+    if (isAborted(signal)) throw signal.reason; // before the queue: no request, queue and map untouched
+    const prev = this.#queue; // never rejects
+    const run = waitTurn(prev, signal).then(() => this.#protect(text, base, keyPrefix));
+    // Released only once the earlier calls settled, even when this call was aborted while waiting: a later call
+    // never overtakes an earlier running one.
+    this.#queue = prev.then(() => run).then(noop, noop);
     return run;
   }
 

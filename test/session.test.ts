@@ -1,6 +1,6 @@
 // T-83 / TS-47: client.session() and the Session class, against a fake API that answers per request body.
 import { inspect } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   IdempotencyKeyReusedError,
   InvalidTextError,
@@ -9,6 +9,7 @@ import {
   RequestTooLargeError,
   Session,
   TextTooLongError,
+  type ProtectOptions,
   type SessionData,
 } from "../src/index.js";
 import { GUARD_MESSAGE, KEY_LENGTH_MESSAGE, NO_BORDER_MESSAGE } from "../src/session.js";
@@ -436,6 +437,185 @@ describe("413 and part errors", () => {
     const { session, api } = setup({ names: [] });
     await expectSdkError(session.protect(42 as unknown as string), OpamiProtectError);
     expect(api.requests).toHaveLength(0);
+  });
+});
+
+describe("abort while waiting for earlier calls (R-48)", () => {
+  /** A session whose request 1 waits until `release()`; A is a 3-part text with one name. */
+  function slowA() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fake = setup(
+      { names: [PERSON("Ana Silva"), PERSON("Rui Melo")], delay: (n) => (n === 1 ? gate : undefined) },
+      { maxChars: 1000 },
+    );
+    const aText = `Ana Silva ${filler(2500)}`;
+    return { ...fake, release, aText };
+  }
+
+  async function settle() {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  /** Records every abort listener added to and removed from `signal`. */
+  function listenerSpies(signal: AbortSignal) {
+    const add = vi.spyOn(signal, "addEventListener");
+    const remove = vi.spyOn(signal, "removeEventListener");
+    return {
+      add,
+      remove,
+      /** Abort listeners added and not removed since the spies were set. */
+      open: () => {
+        const removed = remove.mock.calls.filter((c) => c[0] === "abort").map((c) => c[1]);
+        return add.mock.calls.filter((c) => c[0] === "abort" && !removed.includes(c[1])).length;
+      },
+    };
+  }
+
+  it("an already-aborted signal rejects with the same reason, sends nothing and leaves the map unchanged", async () => {
+    const { session, api } = setup({ names: [PERSON("Ana Silva")] });
+    await session.protect("Ana Silva");
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    controller.abort(reason);
+    const spies = listenerSpies(controller.signal);
+    await expect(session.protect("Ana Silva and Rui Melo", { signal: controller.signal })).rejects.toBe(reason);
+    expect(api.requests).toHaveLength(1);
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
+    expect(spies.add).not.toHaveBeenCalled();
+    // the queue was not touched: the next call runs normally
+    expect((await session.protect("Rui Melo")).text).toBe("[PERSON_2]");
+  });
+
+  it("invalid input keeps priority over an already-aborted signal", async () => {
+    const { session, api } = setup({ names: [] });
+    const controller = new AbortController();
+    controller.abort(new Error("stop"));
+    await expectSdkError(session.protect(42 as unknown as string, { signal: controller.signal }), OpamiProtectError);
+    await expectSdkError(session.protect("x", { signal: controller.signal, idempotencyKey: "" }), RangeError);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("B, aborted while A runs, rejects at once with the reason; A completes and the map holds only A's entries", async () => {
+    const { session, api, texts, release, aText } = slowA();
+    let aSettled = false;
+    const a = session.protect(aText);
+    void a.then(
+      () => (aSettled = true),
+      () => (aSettled = true),
+    );
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const b = session.protect("Rui Melo", { signal: controller.signal });
+    await settle();
+    expect(api.requests).toHaveLength(1); // A's part 1, held
+    controller.abort(reason);
+    await expect(b).rejects.toBe(reason);
+    expect(aSettled).toBe(false);
+    expect(api.requests).toHaveLength(1);
+    release();
+    const resultA = await a;
+    expect(texts().length).toBe(3);
+    expect(texts().some((t) => t.includes("Rui Melo"))).toBe(false);
+    expect(resultA.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
+  });
+
+  it("C, started after the aborted B, runs after A's last request and continues A's map", async () => {
+    const { session, texts, release, aText } = slowA();
+    const a = session.protect(aText);
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const b = session.protect("Rui Melo", { signal: controller.signal });
+    const c = session.protect("Rui Melo met Ana Silva");
+    await settle();
+    controller.abort(reason);
+    await expect(b).rejects.toBe(reason);
+    await settle();
+    expect(texts()).toHaveLength(1); // C waits for A, even though B gave up
+    release();
+    const [resultA, resultC] = await Promise.all([a, c]);
+    const sent = texts();
+    expect(sent).toHaveLength(4);
+    expect(sent.slice(0, 3).join("")).toContain("Ana Silva");
+    expect(sent[3]).toBe("Rui Melo met Ana Silva");
+    expect(resultA.text.startsWith("[PERSON_1] ")).toBe(true);
+    expect(resultC.text).toBe("[PERSON_2] met [PERSON_1]");
+    expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva", "Rui Melo"]);
+  });
+
+  it("the abort listener is removed when the wait ends by abort", async () => {
+    const { session, release, aText } = slowA();
+    const a = session.protect(aText);
+    const controller = new AbortController();
+    const spies = listenerSpies(controller.signal);
+    const b = session.protect("Rui Melo", { signal: controller.signal });
+    await settle();
+    expect(spies.open()).toBe(1); // the session's wait
+    controller.abort(new Error("stop"));
+    await expect(b).rejects.toThrow("stop");
+    expect(spies.open()).toBe(0);
+    release();
+    await a;
+    expect(spies.open()).toBe(0);
+  });
+
+  it("the abort listener is removed when the turn arrives; a long-lived signal collects no listeners", async () => {
+    const { session, release, aText } = slowA();
+    const controller = new AbortController();
+    const spies = listenerSpies(controller.signal);
+    const a = session.protect(aText);
+    const waiting = [1, 2, 3].map(() => session.protect("Rui Melo", { signal: controller.signal }));
+    await settle();
+    expect(spies.open()).toBe(3);
+    release();
+    await a;
+    const results = await Promise.all(waiting);
+    expect(results.map((r) => r.text)).toEqual(["[PERSON_2]", "[PERSON_2]", "[PERSON_2]"]);
+    expect(spies.add.mock.calls.filter((c) => c[0] === "abort").length).toBeGreaterThanOrEqual(3);
+    expect(spies.open()).toBe(0);
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it("a non-AbortSignal signal value is ignored while waiting, as before", async () => {
+    const { session, release, aText } = slowA();
+    const fakeSignal = { aborted: true, reason: new Error("not a signal") };
+    const a = session.protect(aText);
+    const b = session.protect("Rui Melo", { signal: fakeSignal } as unknown as ProtectOptions);
+    let bSettled = false;
+    void b.then(
+      () => (bSettled = true),
+      () => (bSettled = true),
+    );
+    await settle();
+    expect(bSettled).toBe(false); // still waits for A: the session does not treat it as aborted
+    release();
+    await a;
+    await b.catch(() => undefined); // what the client does with it is the client's business
+    expect(bSettled).toBe(true);
+  });
+
+  it.each([
+    ["the caller's reason", () => new Error("stop")],
+    ["the default AbortError", () => undefined],
+  ])("leak row: B's rejection (%s) carries no customer text", async (_name, makeReason) => {
+    const secrets = ["SECRET-TEXT", "SECRET-SEED"];
+    const { session, release, aText } = slowA();
+    const a = session.protect(aText);
+    const controller = new AbortController();
+    const options = { signal: controller.signal, seed: "SECRET-SEED" } as unknown as ProtectOptions;
+    const b = session.protect("SECRET-TEXT", options);
+    await settle();
+    const reason = makeReason();
+    controller.abort(reason);
+    const err = await expectSdkError(b, Error, secrets);
+    expect(err).toBe(controller.signal.reason);
+    const c = new AbortController();
+    c.abort(makeReason());
+    expect(await expectSdkError(session.protect("SECRET-TEXT", { ...options, signal: c.signal }), Error, secrets)).toBe(c.signal.reason);
+    release();
+    await a;
   });
 });
 
