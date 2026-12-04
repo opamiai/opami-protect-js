@@ -474,13 +474,13 @@ describe("abort while waiting for earlier calls (R-48)", () => {
   }
 
   it("an already-aborted signal rejects with the same reason, sends nothing and leaves the map unchanged", async () => {
-    const { session, api } = setup({ names: [PERSON("Ana Silva")] });
+    const { session, api } = setup({ names: [PERSON("Ana Silva"), PERSON("Rui Melo")] });
     await session.protect("Ana Silva");
     const controller = new AbortController();
     const reason = new Error("stop");
     controller.abort(reason);
     const spies = listenerSpies(controller.signal);
-    await expect(session.protect("Ana Silva and Rui Melo", { signal: controller.signal })).rejects.toBe(reason);
+    expect(await expectSdkError(session.protect("Ana Silva and Rui Melo", { signal: controller.signal }), Error)).toBe(reason);
     expect(api.requests).toHaveLength(1);
     expect(session.placeholders.map((p) => p.text)).toEqual(["Ana Silva"]);
     expect(spies.add).not.toHaveBeenCalled();
@@ -511,7 +511,7 @@ describe("abort while waiting for earlier calls (R-48)", () => {
     await settle();
     expect(api.requests).toHaveLength(1); // A's part 1, held
     controller.abort(reason);
-    await expect(b).rejects.toBe(reason);
+    expect(await expectSdkError(b, Error)).toBe(reason);
     expect(aSettled).toBe(false);
     expect(api.requests).toHaveLength(1);
     release();
@@ -531,7 +531,7 @@ describe("abort while waiting for earlier calls (R-48)", () => {
     const c = session.protect("Rui Melo met Ana Silva");
     await settle();
     controller.abort(reason);
-    await expect(b).rejects.toBe(reason);
+    expect(await expectSdkError(b, Error)).toBe(reason);
     await settle();
     expect(texts()).toHaveLength(1); // C waits for A, even though B gave up
     release();
@@ -554,7 +554,7 @@ describe("abort while waiting for earlier calls (R-48)", () => {
     await settle();
     expect(spies.open()).toBe(1); // the session's wait
     controller.abort(new Error("stop"));
-    await expect(b).rejects.toThrow("stop");
+    expect((await expectSdkError(b, Error)).message).toBe("stop");
     expect(spies.open()).toBe(0);
     release();
     await a;
@@ -592,7 +592,7 @@ describe("abort while waiting for earlier calls (R-48)", () => {
     expect(bSettled).toBe(false); // still waits for A: the session does not treat it as aborted
     release();
     await a;
-    await b.catch(() => undefined); // what the client does with it is the client's business
+    await b.catch(() => undefined); // leak-scan: only waits for B to settle; what the client does with a non-signal is not this test's subject
     expect(bSettled).toBe(true);
   });
 
