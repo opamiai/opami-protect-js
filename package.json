@@ -1,7 +1,7 @@
 {
   "name": "opami-protect",
   "version": "0.2.0",
-  "description": "JavaScript and TypeScript SDK for Opami Protect",
+  "description": "JavaScript and TypeScript SDK for Opami Protect: find personal data (PII) in text and swap it for placeholders you can restore. Server-side only.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/opamiai/opami-protect-js.git"
@@ -19,7 +19,11 @@
     "privacy",
     "pseudonymisation",
     "placeholders",
-    "typescript"
+    "typescript",
+    "javascript",
+    "nodejs",
+    "sdk",
+    "llm"
   ],
   "license": "MIT",
   "type": "module",
