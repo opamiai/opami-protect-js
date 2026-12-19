@@ -30,7 +30,7 @@ export {
 } from "./errors.js";
 export type { OpamiProtectErrorOptions, APIErrorCode, APIErrorInit } from "./errors.js";
 export { restore } from "./restore.js";
-export type { RestorePlaceholder } from "./restore.js";
+export type { RestorePlaceholder, RestoreLabels } from "./restore.js";
 export type {
   DetectParams,
   DetectOutput,
@@ -43,7 +43,11 @@ export type {
   DetectUsage,
   Placeholder,
   Replacement,
+  LabelEntry,
+  LabelTable,
 } from "./detect-types.js";
 export type { ProtectOptions, ProtectResult } from "./protect.js";
 export { Session } from "./session.js";
 export type { SessionOptions, SessionProtectResult, SessionData } from "./session.js";
+export { Conversation } from "./conversation.js";
+export type { ConversationOptions, ConversationProtectOptions, ConversationProtectResult } from "./conversation.js";

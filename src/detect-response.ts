@@ -1,4 +1,4 @@
-import type { Detection, DetectResult, DetectUsage, Placeholder, Replacement } from "./detect-types.js";
+import type { Detection, DetectResult, DetectUsage, LabelEntry, LabelTable, Placeholder, Replacement } from "./detect-types.js";
 import { OpamiProtectError, apiErrorFromResponse } from "./errors.js";
 import { readBodyText, type AttemptSignals } from "./transport.js";
 
@@ -8,6 +8,7 @@ export type MappedDetectResponse = DetectResult & {
   placeholders?: Placeholder[];
   replacedText?: string;
   replacements?: Replacement[];
+  labels?: LabelTable;
 };
 
 type WireObject = Record<string, unknown>;
@@ -70,6 +71,22 @@ function mapPlaceholder(p: WireObject, path: string): Placeholder {
   return { placeholder, entityId, type, text };
 }
 
+function mapLabelEntry(e: WireObject, path: string): LabelEntry {
+  const placeholder = str(e.placeholder, `${path}.placeholder`);
+  const text = str(e.text, `${path}.text`);
+  const entry: LabelEntry = { placeholder, text };
+  if (e.type != null) entry.type = str(e.type, `${path}.type`);
+  return entry;
+}
+
+function mapLabels(v: unknown): LabelTable {
+  const table = obj(v, "labels");
+  const out: LabelTable = {};
+  if (table.language != null) out.language = str(table.language, "labels.language");
+  out.entries = table.entries == null ? [] : list(table.entries, "labels.entries", mapLabelEntry);
+  return out;
+}
+
 function mapReplacement(r: WireObject, path: string): Replacement {
   const codePointStart = count(r.start, `${path}.start`);
   const codePointEnd = count(r.end, `${path}.end`);
@@ -114,11 +131,15 @@ export function mapDetectResponse(json: unknown): MappedDetectResponse {
     result.replacements = list(replacements, "replacements", mapReplacement);
   }
 
+  if (body.labels != null) result.labels = mapLabels(body.labels);
+
   return result;
 }
 
 export const NO_PLACEHOLDERS_MESSAGE =
   "The API response did not include placeholder text. The call ran and may have been billed.";
+export const NO_LABELS_MESSAGE =
+  "The API response did not include the label table. The call ran and may have been billed.";
 export const NO_REPLACEMENTS_MESSAGE =
   "The API response did not include replaced text. The call ran and may have been billed.";
 
@@ -126,12 +147,15 @@ export const NO_REPLACEMENTS_MESSAGE =
  * Throws when a 200 response lacks the fields of the output that was sent (TS-15), so a
  * `PlaceholdersDetectResult` or `ReplaceDetectResult` never lacks its typed fields. `output` is the value
  * `#detect` read once and sent; any value other than "placeholders" or "replace" is not checked. Never adds
- * or deletes keys. No `cause`, and no text or response data in the error (R-25).
+ * or deletes keys. `sentLabels` is true when the call sent a label table: the response must then carry one. No `cause`, and no text or response data in the error (R-25).
  */
-export function assertOutputFields(result: MappedDetectResponse, output: unknown): void {
+export function assertOutputFields(result: MappedDetectResponse, output: unknown, sentLabels = false): void {
   if (output === "placeholders") {
     if (typeof result.placeholderText !== "string" || !Array.isArray(result.placeholders)) {
       throw new OpamiProtectError(NO_PLACEHOLDERS_MESSAGE, { mayHaveRun: true });
+    }
+    if (sentLabels && (typeof result.labels !== "object" || result.labels === null)) {
+      throw new OpamiProtectError(NO_LABELS_MESSAGE, { mayHaveRun: true });
     }
   } else if (output === "replace") {
     if (typeof result.replacedText !== "string" || !Array.isArray(result.replacements)) {

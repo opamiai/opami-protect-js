@@ -584,6 +584,7 @@ const METHOD_ROWS: Record<string, (c: OpamiProtect) => Promise<unknown>> = {
 /** Synchronous methods that do no I/O, each with a one-line reason. */
 const NON_IO_METHODS: Record<string, string> = {
   session: "builds a Session in memory; its requests go through protect() (see the Session.prototype block)",
+  conversation: "builds a Conversation in memory; its requests go through protect() (see the Conversation.prototype block)",
 };
 
 describe("method coverage", () => {
@@ -640,5 +641,40 @@ describe("Session method coverage", () => {
     assertNoSecrets(s);
     expect(inspect(s, { showHidden: true, depth: Infinity })).not.toContain(TEST_API_KEY);
     expect(JSON.stringify(s)).not.toContain(TEST_API_KEY);
+  });
+});
+
+/** Conversation.prototype: its one I/O method goes through client.protect(); the others do no I/O. */
+const CONVERSATION_IO_METHODS: Record<string, (c: sdk.Conversation) => Promise<unknown>> = {
+  protect: (c) => c.protect("hi"),
+};
+const CONVERSATION_NON_IO_METHODS: Record<string, string> = {
+  restore: "pure string replace with the in-memory table",
+  toJSON: "returns a copy of the in-memory table; holds no key",
+};
+
+describe("Conversation method coverage", () => {
+  it.each(Object.entries(CONVERSATION_IO_METHODS))("%s: a fetch rejecting with the key → APIConnectionError, no leak", async (_name, call) => {
+    const c = client(rejecting(new TypeError(`fetch failed: ${BEARER}`))).conversation();
+    await expectSdkError(call(c), sdk.APIConnectionError);
+  });
+
+  it("every public Conversation method is listed, and no entry is stale", () => {
+    const proto = sdk.Conversation.prototype;
+    const methods = Object.getOwnPropertyNames(proto).filter((k) => {
+      if (k === "constructor") return false;
+      const d = Object.getOwnPropertyDescriptor(proto, k);
+      return d !== undefined && "value" in d && typeof d.value === "function";
+    });
+    const listed = new Set([...Object.keys(CONVERSATION_IO_METHODS), ...Object.keys(CONVERSATION_NON_IO_METHODS)]);
+    expect(methods.filter((m) => !listed.has(m))).toEqual([]);
+    expect([...listed].filter((m) => !methods.includes(m))).toEqual([]);
+  });
+
+  it("a Conversation never shows the key: inspect, String, JSON", () => {
+    const c = client(rejecting(new Error("unused"))).conversation();
+    assertNoSecrets(c);
+    expect(inspect(c, { showHidden: true, depth: Infinity })).not.toContain(TEST_API_KEY);
+    expect(JSON.stringify(c)).not.toContain(TEST_API_KEY);
   });
 });

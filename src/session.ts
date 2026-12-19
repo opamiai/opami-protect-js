@@ -346,17 +346,17 @@ function readKeyPrefix(options: ProtectOptions | null | undefined): string | und
   return key;
 }
 
-function isAborted(signal: unknown): signal is AbortSignal {
+export function isAborted(signal: unknown): signal is AbortSignal {
   return typeof AbortSignal !== "undefined" && signal instanceof AbortSignal && signal.aborted;
 }
 
-const noop = (): void => undefined;
+export const noop = (): void => undefined;
 
 /**
  * Waits for `prev` (the earlier calls on a session), or rejects with `signal.reason` as soon as the signal aborts.
  * The abort listener is removed when the wait ends either way. A non-`AbortSignal` value is ignored.
  */
-function waitTurn(prev: Promise<unknown>, signal: unknown): Promise<unknown> {
+export function waitTurn(prev: Promise<unknown>, signal: unknown): Promise<unknown> {
   if (typeof AbortSignal === "undefined" || !(signal instanceof AbortSignal)) return prev;
   return new Promise((resolve, reject) => {
     const onAbort = (): void => {

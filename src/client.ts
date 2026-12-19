@@ -2,7 +2,7 @@ import { resolveCallSignal, throwIfAborted } from "./abort.js";
 import { resolveApiKey } from "./api-key.js";
 import { readEnv } from "./env.js";
 import { resolveBaseUrl } from "./base-url.js";
-import { assertTextIsString, buildDetectBody, DETECT_PATH } from "./detect-request.js";
+import { assertLabelsUsable, assertTextIsString, buildDetectBody, DETECT_PATH } from "./detect-request.js";
 import { assertOutputFields, handleDetectResponse, type MappedDetectResponse } from "./detect-response.js";
 import { toUtf16Offsets } from "./offsets.js";
 import type {
@@ -10,12 +10,14 @@ import type {
   DetectParams,
   DetectResult,
   DetectResultBase,
+  LabelTable,
   PlaceholdersDetectResult,
   ReplaceDetectResult,
 } from "./detect-types.js";
 import { APIConnectionError, CONNECTION_FAILED_MESSAGE, customerSecrets, OpamiProtectError, toLeakSafe } from "./errors.js";
 import { toProtectDetectParams, toProtectResult } from "./protect.js";
 import type { ProtectOptions, ProtectResult } from "./protect.js";
+import { createConversation, type Conversation, type ConversationOptions } from "./conversation.js";
 import { createSession, type Session, type SessionOptions } from "./session.js";
 import { buildRequestHeaders, resolveDefaultHeaders, type DefaultHeaders } from "./request-headers.js";
 import { resolveMaxRetries, withRetries } from "./retry.js";
@@ -92,7 +94,7 @@ export const BROWSER_ERROR_MESSAGE =
  * section 5). Created per call in `detect()`/`protect()`; never stored on `this` or on an error. `text` and
  * `seed` are the values that went into the request body (TS-25), filled by `#detect` before `fetch`.
  */
-type SentValues = { signal?: AbortSignal; text?: unknown; seed?: unknown };
+type SentValues = { signal?: AbortSignal; text?: unknown; seed?: unknown; labels?: unknown };
 
 /**
  * The Opami Protect client. The API key is held only in a native private
@@ -193,6 +195,7 @@ export class OpamiProtect {
   /**
    * Detects personal details and replaces them with placeholders (output "placeholders").
    * The other detect options (`model`, `exclude`, `idempotencyKey`, `signal`, `timeout`) pass through.
+   * With `labels` (a label table) the result has the updated table in `labels`; see `client.conversation()`.
    * The result's `restore(s)` puts the real details back using this call's placeholders.
    */
   async protect(text: string, options?: ProtectOptions): Promise<ProtectResult> {
@@ -217,6 +220,19 @@ export class OpamiProtect {
   }
 
   /**
+   * Starts a conversation (no request, no I/O): a label table held in your own process, sent with each text, so
+   * the same person keeps the same placeholder in every call of the conversation. Pass a table you saved from
+   * `conversation.labels` to continue it. Texts longer than `maxChars` code points are split, and the table is
+   * passed from part to part. Calls on one conversation run one after another. See `Conversation`.
+   *
+   * @throws {TypeError} when `labels` is not a label table.
+   * @throws {RangeError} when `maxChars` is not an integer from 1,000 to 1,000,000.
+   */
+  conversation(labels?: LabelTable | null, options?: ConversationOptions | null): Conversation {
+    return createConversation(this, labels, options);
+  }
+
+  /**
    * The one choke point every error passes through before it leaves a public I/O method (TS-7): the caller's
    * abort reason unchanged, SDK errors sanitised, foreign errors holding the key replaced; then the same for the
    * request text and seed that were sent (`customer`, TS-25). Any new public method that does I/O must use the
@@ -235,10 +251,14 @@ export class OpamiProtect {
     const text = params.text; // the only read of params.text in the SDK
     const seed = params.seed; // the only read of params.seed in the SDK (TS-25)
     const output = params.output; // the only read of params.output in the SDK (TS-15)
+    const labels = params.labels; // the only read of params.labels in the SDK
+    const givenKey = params.idempotencyKey; // the only read of params.idempotencyKey in the SDK
     assertTextIsString(text); // R-12: the only local argument check on content, on the local (TS-12)
-    const body = buildDetectBody(params, text, seed, output); // once per call: every attempt sends the same bytes
-    sent.text = text; sent.seed = seed; // TS-25: the values sent, for the exit point; before fetch and any await
-    const idempotencyKey: string = params.idempotencyKey ?? crypto.randomUUID(); // R-28: once per call, before any retry
+    assertLabelsUsable(labels, output, givenKey); // labels need output "placeholders" and no key; before any request
+    const body = buildDetectBody(params, text, seed, output, labels); // once per call: every attempt sends the same bytes
+    sent.text = text; sent.seed = seed; sent.labels = labels; // TS-25: the values sent, for the exit point; before fetch and any await
+    // R-28: once per call, before any retry. A call with a label table sends no key: the API refuses both together.
+    const idempotencyKey: string | undefined = labels != null ? undefined : givenKey ?? crypto.randomUUID();
     const signal = resolveCallSignal(params.signal); // the only read of params.signal in the SDK (TS-13)
     sent.signal = signal; // for the exit point (TS-13 section 5): it never reads params.signal again
     const timeoutMs = resolveCallTimeout(params.timeout, this.#timeout); // read once, before any request
@@ -247,7 +267,7 @@ export class OpamiProtect {
       this.#maxRetries,
       signal,
     );
-    assertOutputFields(result, output); // TS-15: the output that was sent, never params.output again
+    assertOutputFields(result, output, labels != null); // TS-15: the output that was sent, never params.output again
     toUtf16Offsets(result, text);
     return result;
   }
@@ -255,7 +275,7 @@ export class OpamiProtect {
   /** One attempt (TS-26): never reads `params`, so every attempt sends the same body, key and signal. */
   async #attempt(
     body: string,
-    idempotencyKey: string,
+    idempotencyKey: string | undefined,
     signal: AbortSignal | undefined,
     timeoutMs: number,
   ): Promise<MappedDetectResponse> {

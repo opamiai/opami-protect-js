@@ -2,6 +2,14 @@
 
 All notable changes to `opami-protect` are listed here, newest first. The package follows [Semantic Versioning](https://semver.org/). While the version is 0.x, a change to the default model or a breaking change to the public API raises at least the minor version. Dropping a supported Node.js line is a breaking change (at least the next minor on 0.x, listed under `### Breaking changes`); adding one is not.
 
+## Unreleased
+
+### Added
+
+- `labels` option on `client.detect()` and `client.protect()` (output `"placeholders"` only): a label table that keeps the same placeholder for the same thing across the calls of one conversation. The updated table comes back in `result.labels`. Types `LabelTable` and `LabelEntry`. The SDK sends no `Idempotency-Key` with `labels`, and throws `OpamiProtectError` before any request when `labels` is used with another output or with an `idempotencyKey`.
+- `client.conversation()` and `Conversation`: holds the table for you, runs calls in order, splits long texts and passes the table from part to part, and has `restore()` and a plain JSON `labels` to save and load.
+- `restore()` also accepts a label table: the first entry of each placeholder is put back.
+
 ## 0.2.0 - 2026-12-03
 
 ### Added
