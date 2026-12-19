@@ -1,4 +1,4 @@
-import type { DetectParams, Detection, DetectUsage, Placeholder } from "./detect-types.js";
+import type { DetectParams, Detection, DetectUsage, LabelTable, Placeholder } from "./detect-types.js";
 import { NO_PLACEHOLDERS_MESSAGE, type MappedDetectResponse } from "./detect-response.js";
 import { restore } from "./restore.js";
 import { OpamiProtectError } from "./errors.js";
@@ -28,6 +28,12 @@ export interface ProtectResult {
   usage: DetectUsage;
   /** The API's id for this request; quote it to support. */
   requestId: string;
+  /**
+   * Only when the call sent `labels`: the whole updated label table. Send it with the next text of the
+   * conversation, or use `client.conversation()`, which does it for you. It holds the real details: store it as
+   * carefully as the original text.
+   */
+  labels?: LabelTable;
   /**
    * Puts the original details back into `s` (for example an LLM answer), using this result's
    * placeholders. Same rules as the standalone `restore(s, placeholders)`. It is not enumerable, so
@@ -67,6 +73,7 @@ export function toProtectResult(result: MappedDetectResponse): ProtectResult {
     usage: result.usage,
     requestId: result.requestId,
   } as ProtectResult;
+  if (result.labels !== undefined) out.labels = result.labels;
   Object.defineProperty(out, "restore", {
     value: (s: string): string => restore(s, placeholders),
     enumerable: false,

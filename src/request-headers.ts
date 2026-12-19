@@ -51,11 +51,13 @@ export function resolveDefaultHeaders(value: unknown): DefaultHeaders {
  * the SDK's headers win. The client sets `authorization` after this; this
  * helper never receives the key or the client.
  */
-export function buildRequestHeaders(defaults: DefaultHeaders, idempotencyKey: string): Headers {
+export function buildRequestHeaders(defaults: DefaultHeaders, idempotencyKey: string | undefined): Headers {
   const headers = new Headers();
   for (const [name, value] of defaults) headers.set(name, value);
   headers.set("x-opami-client", CLIENT_HEADER_VALUE);
   headers.set("content-type", "application/json");
-  headers.set("idempotency-key", idempotencyKey);
+  // No key for a call with a label table: the API refuses `labels` together with an Idempotency-Key header.
+  if (idempotencyKey === undefined) headers.delete("idempotency-key");
+  else headers.set("idempotency-key", idempotencyKey);
   return headers;
 }

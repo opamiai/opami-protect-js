@@ -725,8 +725,8 @@ export function apiMessageRemoved(status: number, code: string | null): string {
 const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The customer secrets of one call (TS-25): `text` and `seed` of the per-call holder, each read once inside
- * `try`. Strings that are not whitespace-only are kept, each raw and, when different, in the JSON-escaped form
+ * The customer secrets of one call (TS-25): `text`, `seed` and the entry texts of `labels` of the per-call
+ * holder, each read once inside `try`. Strings that are not whitespace-only are kept, each raw and, when different, in the JSON-escaped form
  * it has inside the request body. Order: text, text escaped, seed, seed escaped; no duplicates. `null`, a
  * non-object or a throwing getter gives `[]`. Never throws.
  */
@@ -734,17 +734,31 @@ export function customerSecrets(sent: unknown): string[] {
   if (sent === null || typeof sent !== "object") return [];
   let text: unknown;
   let seed: unknown;
+  let labels: unknown;
   try {
     text = (sent as { text?: unknown }).text;
     seed = (sent as { seed?: unknown }).seed;
+    labels = (sent as { labels?: unknown }).labels;
   } catch {
     return [];
   }
   const out: string[] = [];
+  const seen = new Set<string>();
   const add = (s: string) => {
-    if (!out.includes(s)) out.push(s);
+    if (seen.has(s)) return;
+    seen.add(s);
+    out.push(s);
   };
-  for (const v of [text, seed]) {
+  const values: unknown[] = [text, seed];
+  try {
+    const entries: unknown = (labels as { entries?: unknown } | null | undefined)?.entries;
+    if (Array.isArray(entries)) {
+      for (const e of entries as unknown[]) values.push((e as { text?: unknown } | null | undefined)?.text);
+    }
+  } catch {
+    // a table that cannot be read adds no secrets
+  }
+  for (const v of values) {
     if (typeof v !== "string" || /^\s*$/u.test(v)) continue;
     add(v);
     const escaped = JSON.stringify(v).slice(1, -1); // the form `v` has inside the request body

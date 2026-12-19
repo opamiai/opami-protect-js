@@ -13,6 +13,29 @@ export type DetectLocale =
   | "nl"
   | (string & {});
 
+/** One spelling that a placeholder stands for, in a label table. Send entries back exactly as you received them. */
+export interface LabelEntry {
+  /** The label, of the form `[WORD_n]`, for example `"[PERSON_1]"`. Several entries can share one placeholder. */
+  placeholder: string;
+  /** One spelling the placeholder stands for, 1 to 1,000 bytes. The first entry of a placeholder is the value to put back when you restore. */
+  text: string;
+  /** The detection type of this spelling, for example `"person.name.full"`. Optional; at most 100 bytes. */
+  type?: string;
+}
+
+/**
+ * A label table: it keeps the same placeholder for the same thing across the calls of one conversation.
+ * At most 5,000 entries, and 256 KiB of entry text in all. `{}` starts a new table. The API stores nothing:
+ * keep the `labels` of each result and send it, unchanged, with the next text. It holds the real details, so
+ * store it as carefully as the original text. Use one table per conversation and per end customer.
+ */
+export interface LabelTable {
+  /** The language of the labels. `"auto"` or no value means the language is chosen from the text. The result returns the language used. */
+  language?: string;
+  /** The known spellings, in the order you received them. Left out or empty for a new table. */
+  entries?: LabelEntry[];
+}
+
 export interface DetectParams {
   /**
    * The text to scan. Sent byte for byte: no trimming and no normalisation.
@@ -48,6 +71,15 @@ export interface DetectParams {
    * Replace is pseudonymisation, not anonymity.
    */
   locale?: DetectLocale;
+  /**
+   * Only with output `"placeholders"`. A label table that keeps the labels the same across the calls of one
+   * conversation: send the `labels` of the previous result with the next text, or `{}` to start a table.
+   * The result has the updated table in `labels`. See `client.conversation()` for a helper that does this for you.
+   * Cannot be sent with an `idempotencyKey`, and the SDK sends no `Idempotency-Key` header when it sends `labels`.
+   * With another output, or together with `idempotencyKey`, the call throws `OpamiProtectError` before any request.
+   * The table is not billed: only the characters of `text` are. Cloud API only.
+   */
+  labels?: LabelTable;
   /**
    * Sent as the Idempotency-Key header, never in the body. When left out, the SDK sends a fresh
    * random UUID for this call. Every retry of the call sends the same key, so a retried call is
@@ -143,6 +175,12 @@ export interface PlaceholdersDetectResult extends DetectResultBase {
   placeholderText: string;
   /** One entry per placeholder in `placeholderText`; pass them to `restore()` to put the real details back. */
   placeholders: Placeholder[];
+  /**
+   * Only when the call sent `labels`: the whole updated table, your entries in your order and then the new ones.
+   * Send it with the next text of the conversation. With a table, each placeholder's `text` in `placeholders` is
+   * the first value of its label. It holds the real details: store it as carefully as the original text.
+   */
+  labels?: LabelTable;
 }
 
 /**

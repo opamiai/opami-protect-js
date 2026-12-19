@@ -6,11 +6,18 @@ export interface RestorePlaceholder {
   readonly text: string;
 }
 
+/** A label table, as `labels` of a result: `restore()` reads the first entry of each placeholder. */
+export interface RestoreLabels {
+  readonly entries?: ReadonlyArray<RestorePlaceholder>;
+}
+
 const SINGLE_TOKEN = /^\[[^[\]]+\]$/;
 const TOKEN = /\[[^[\]]+\]/g;
 
 /**
- * Puts the original text back for every listed placeholder.
+ * Puts the original text back for every listed placeholder. The list is the `placeholders` of one result, or a
+ * label table (the `labels` of a result): with a table, the first entry of each placeholder is the value that
+ * comes back.
  *
  * - Exact match only: a token is replaced only when it is, character for
  *   character, a `placeholder` in the list. Case and language are as written,
@@ -27,12 +34,19 @@ const TOKEN = /\[[^[\]]+\]/g;
  * @throws {TypeError} when an argument has the wrong shape. Messages never
  * include the text or any value.
  */
-export function restore(text: string, placeholders: ReadonlyArray<RestorePlaceholder>): string {
+export function restore(text: string, placeholders: ReadonlyArray<RestorePlaceholder> | RestoreLabels): string {
   if (typeof text !== "string") {
     throw new TypeError("restore: text must be a string");
   }
   if (!Array.isArray(placeholders)) {
-    throw new TypeError("restore: placeholders must be an array");
+    const table: unknown = placeholders;
+    if (typeof table !== "object" || table === null) {
+      throw new TypeError("restore: placeholders must be an array or a label table");
+    }
+    const entries: unknown = (table as { entries?: unknown }).entries;
+    if (entries === undefined || entries === null) return text; // a new table, `{}`: nothing to put back
+    if (!Array.isArray(entries)) throw new TypeError("restore: labels.entries must be an array");
+    return restore(text, entries as ReadonlyArray<RestorePlaceholder>);
   }
   const map = new Map<string, string>();
   for (let i = 0; i < placeholders.length; i++) {
