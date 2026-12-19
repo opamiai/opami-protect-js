@@ -20,7 +20,7 @@ export interface ConversationOptions {
   /**
    * The most Unicode code points sent in one request. Longer texts are split into parts of at most this size.
    * An integer from 1,000 to 1,000,000; default 20,000 (the production API limit). When a part is still too long
-   * for the API (413 `text_too_long`), the conversation halves this value (not below 1,000) and keeps the lower value.
+   * for the API (413 `text_too_long`), the call halves this value (not below 1,000) for the rest of that call only.
    */
   maxChars?: number;
 }
@@ -96,11 +96,11 @@ function copyTable(value: unknown): LabelTable {
  *   It holds the real details: store it as carefully as the original text. The API keeps nothing.
  * - Use one conversation per end customer. Never share a table across customers.
  * - The API refuses a table together with an `Idempotency-Key`, so these calls send no key and `protect()` takes
- *   no `idempotencyKey`. Retries of temporary errors (429, 503, 408) are kept.
+ *   no `idempotencyKey`. A 429 is still retried (the API never admitted the call), and so is a connection that failed before the request was sent; a 408 or 503 is not, because without a key a replay of a call that may have run could be charged twice.
  */
 export class Conversation {
   readonly #client: OpamiProtect;
-  #maxChars: number;
+  readonly #maxChars: number;
   #table: LabelTable;
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -138,7 +138,8 @@ export class Conversation {
 
   async #protect(text: string, base: Record<string, unknown>): Promise<ConversationProtectResult> {
     const signal = base["signal"];
-    let parts = splitText(text, this.#maxChars, 0, 0);
+    let maxChars = this.#maxChars; // a 413 halves it for this call only
+    let parts = splitText(text, maxChars, 0, 0);
     let table: LabelTable = this.#table;
     const pieces: string[] = [];
     const placeholders = new Map<string, Placeholder>();
@@ -158,10 +159,10 @@ export class Conversation {
       try {
         result = await this.#client.protect(part.text, { ...base, labels: table });
       } catch (err) {
-        if (err instanceof TextTooLongError && this.#maxChars > MIN_SESSION_MAX_CHARS) {
+        if (err instanceof TextTooLongError && maxChars > MIN_SESSION_MAX_CHARS) {
           // Adapting to a 413: halve maxChars, re-split the rest of the text from this part's start.
-          this.#maxChars = Math.max(MIN_SESSION_MAX_CHARS, Math.floor(this.#maxChars / 2));
-          const rest = splitText(text.slice(part.utf16Start), this.#maxChars, 0, 0).map((p) => ({
+          maxChars = Math.max(MIN_SESSION_MAX_CHARS, Math.floor(maxChars / 2));
+          const rest = splitText(text.slice(part.utf16Start), maxChars, 0, 0).map((p) => ({
             ...p,
             utf16Start: p.utf16Start + part.utf16Start,
             cpStart: p.cpStart + part.cpStart,

@@ -274,17 +274,19 @@ describe("long texts", () => {
     expect(conv.labels).toEqual({});
   });
 
-  it("halves maxChars after a 413 and keeps the table going through the new parts", async () => {
+  it("halves maxChars after a 413 for that call only: the next call starts again at the set size", async () => {
     const { api, conv } = setup(
       { override: (n, rec) => (n === 1 && bodyOf(rec).text.length > 1500 ? failure(413, "text_too_long") : undefined) },
       2000,
     );
     const r = await conv.protect(longText);
     expect(r.text).toBe(longText.replaceAll("Marta Silva", "[PERSON_1]").replaceAll("Rui Costa", "[PERSON_2]"));
-    expect(api.requests.length).toBeGreaterThan(2);
+    const first = api.requests.length;
+    expect(Math.max(...api.requests.slice(1).map((q) => bodyOf(q).text.length))).toBeLessThanOrEqual(1000);
     const later = await conv.protect(longText);
-    expect(Math.max(...api.requests.slice(-3).map((q) => bodyOf(q).text.length))).toBeLessThanOrEqual(1000);
     expect(later.text).toBe(r.text);
+    const sizes = api.requests.slice(first).map((q) => bodyOf(q).text.length);
+    expect(Math.max(...sizes)).toBeGreaterThan(1000); // back to 2,000, not the halved 1,000
   });
 
   it("throws a 413 once maxChars is at its minimum", async () => {

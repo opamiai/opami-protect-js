@@ -35,11 +35,15 @@ export const MAX_RETRIES_MESSAGE =
 /**
  * True only for an `APIError` whose own (status, code) pair is one of
  * RETRYABLE_API_ERRORS, and for an `APIConnectionError` with `mayHaveRun === false`
- * (a known pre-connection failure). Everything else is thrown as it is.
+ * (a known pre-connection failure). Everything else is thrown as it is. With `noKey` (a call that sends no
+ * Idempotency-Key) an `APIError` is retried only when it is a 429.
  */
-export function isRetryable(err: unknown): boolean {
+export function isRetryable(err: unknown, noKey = false): boolean {
   if (err instanceof APIError) {
     const { status, code } = err;
+    // A call without an Idempotency-Key (a label table) is never replayed after a 408 or 503: the request may
+    // have run and been charged, and nothing would stop a second charge. Only a 429 (never admitted) is retried.
+    if (noKey && status !== 429) return false;
     return RETRYABLE_API_ERRORS.some(([s, c]) => s === status && c === code);
   }
   if (err instanceof APIConnectionError) return err.mayHaveRun === false;
@@ -62,8 +66,9 @@ export function nextRetryDelay(
   retriesDone: number,
   maxRetries: number,
   random?: () => number,
+  noKey = false,
 ): number | null {
-  if (!isRetryable(err)) return null;
+  if (!isRetryable(err, noKey)) return null;
   if (retriesDone >= maxRetries) return null;
   const retryAfter = err instanceof APIError ? err.retryAfter : null;
   if (retryAfter !== null) {
@@ -127,6 +132,7 @@ export async function withRetries<T>(
   run: () => Promise<T>,
   maxRetries: number,
   signal: AbortSignal | undefined,
+  noKey = false,
 ): Promise<T> {
   let previous: unknown;
   for (let retriesDone = 0; ; retriesDone++) {
@@ -137,7 +143,7 @@ export async function withRetries<T>(
       if (signal !== undefined && signal.aborted && err === signal.reason) throw err;
       // TS-41 / R-41 / SB-14: a 409 on a retry is our own retry hitting the claimed key; throw the previous attempt's error, no wait.
       if (retriesDone > 0 && isIdempotencyKeyReused(err)) throw mayHaveRunCopy(previous);
-      const delayMs = nextRetryDelay(err, retriesDone, maxRetries);
+      const delayMs = nextRetryDelay(err, retriesDone, maxRetries, undefined, noKey);
       if (delayMs === null) throw err;
       previous = err;
       await sleep(delayMs, signal);

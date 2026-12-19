@@ -154,7 +154,7 @@ await save(JSON.stringify(conv.labels)); // plain JSON; load it later with clien
 - **Restore.** Each placeholder becomes the text of its first entry in the table. A placeholder that is not in the table stays as written. `restore(answer, labels)` does the same without a conversation.
 - **Long texts.** A text over `maxChars` code points (default 20,000; `client.conversation(labels, { maxChars })`) is split at a paragraph, else a sentence, else a line, else a space, with no overlap, and the table passes from part to part. If a part fails, the table is unchanged.
 - **The table holds the real details.** Store `conv.labels` as carefully as the original text. The API stores nothing. Use one conversation per end customer, and never share a table across customers.
-- **No idempotency key.** The API refuses a table together with an `Idempotency-Key`, so conversation calls send none and `conv.protect()` takes no `idempotencyKey`. Temporary errors (429, 503, 408) are still retried.
+- **No idempotency key.** The API refuses a table together with an `Idempotency-Key`, so conversation calls send none and `conv.protect()` takes no `idempotencyKey`. A 429 is still retried, with Retry-After, and so is a connection that failed before the request was sent. A 408 or 503 is not: without a key, a replay of a call that may have run could be charged twice, so the error is thrown at once.
 - **The lower-level option.** `client.detect({ text, output: "placeholders", labels })` and `client.protect(text, { labels })` take a table (`{}` starts one) and return the updated one in `labels`. `labels` works only with output `"placeholders"`; with another output, or together with `idempotencyKey`, the SDK throws `OpamiProtectError` before any request. Limits: 5,000 entries, entry text 1 to 1,000 bytes, 256 KiB in all. The table is not billed. Cloud API only; on-premise has `session()`.
 
 ### Replace (beta)
@@ -237,7 +237,7 @@ Everything else is not retried and is thrown at once.
 
 ### Idempotency
 
-Each call sends one `Idempotency-Key`. Every retry of that call sends the same key. You can pass your own with `idempotencyKey`. A call that sends a label table (`labels`) sends no key, because the API refuses both together.
+Each call sends one `Idempotency-Key`. Every retry of that call sends the same key. You can pass your own with `idempotencyKey`. A call that sends a label table (`labels`) sends no key, because the API refuses both together; it retries only a 429 and a connection that failed before the request was sent, never a 408 or 503.
 
 If the API may already have accepted the request, the SDK does not retry. The error has a read-only `mayHaveRun` set to `true`. This applies to `ModelUnavailableError`, `APITimeoutError`, a connection failure after the connection opened, and the error thrown when a retry gets a 409. The call may have run, and may have been billed.
 

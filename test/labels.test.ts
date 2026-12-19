@@ -2,6 +2,7 @@
 // updated table comes back on the result, and the argument errors throw before any request. Fake fetch, no network.
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  APIError,
   InvalidRequestError,
   OpamiProtectError,
   RateLimitedError,
@@ -197,6 +198,53 @@ describe("errors and retries with labels", () => {
     expect(api2.requests[1]!.bodyText).toBe(api2.requests[0]!.bodyText);
     for (const r of api2.requests) expect(r.headers.has("idempotency-key")).toBe(false);
     expect(result.labels?.entries?.[0]).toEqual(MARTA);
+  });
+
+  it.each([
+    [408, "request_timeout"],
+    [503, "service_unavailable"],
+    [503, "access_check_unavailable"],
+  ])("with labels, a %i %s makes one request and is thrown, not replayed", async (status, code) => {
+    const api = labelsApi({ names: [], override: () => failure(status, code, { retryAfter: 0 }) });
+    const err = await expectSdkError(
+      clientWith(api).detect({ text: "Marta Silva called.", output: "placeholders", labels: TABLE }),
+      APIError,
+      ["Marta Silva"],
+    );
+    expect(err.status).toBe(status);
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it.each([
+    [408, "request_timeout"],
+    [503, "service_unavailable"],
+  ])("without labels, a %i %s is still retried with the same key", async (status, code) => {
+    let first = true;
+    const api = labelsApi({
+      names: [],
+      override: () => {
+        if (!first) return undefined;
+        first = false;
+        return failure(status, code, { retryAfter: 0 });
+      },
+    });
+    await clientWith(api).detect({ text: "Hello there", output: "placeholders" });
+    expect(api.requests).toHaveLength(2);
+    expect(api.requests[1]!.headers.get("idempotency-key")).toBe(api.requests[0]!.headers.get("idempotency-key"));
+  });
+
+  it("with labels, a connection that failed before the request was sent is retried", async () => {
+    let first = true;
+    const api = labelsApi({
+      names: [],
+      override: () => {
+        if (!first) return undefined;
+        first = false;
+        throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("dns"), { code: "ENOTFOUND" }) });
+      },
+    });
+    await clientWith(api).detect({ text: "Hello there", output: "placeholders", labels: {} });
+    expect(api.requests).toHaveLength(2);
   });
 
   it("throws a 400 invalid_request as InvalidRequestError, with no label text in it", async () => {

@@ -266,6 +266,7 @@ export class OpamiProtect {
       () => this.#attempt(body, idempotencyKey, signal, timeoutMs),
       this.#maxRetries,
       signal,
+      idempotencyKey === undefined, // no key (a label table): a 408 or 503 is not replayed
     );
     assertOutputFields(result, output, labels != null); // TS-15: the output that was sent, never params.output again
     toUtf16Offsets(result, text);
