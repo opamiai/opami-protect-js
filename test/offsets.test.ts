@@ -77,7 +77,7 @@ function api200(text: string, spans: { name: Span; email: Span }, mode: "placeho
 
 /** A detection as the mapper builds it: start/end still equal to the code-point values. */
 function det(codePointStart: number, codePointEnd: number): Detection {
-  return { text: "", type: "t", start: codePointStart, end: codePointEnd, codePointStart, codePointEnd, entityId: "t#1" };
+  return { text: "", type: "t", start: codePointStart, end: codePointEnd, codePointStart, codePointEnd, entityId: "t#1", score: 1 };
 }
 
 function rep(codePointStart: number, codePointEnd: number): Replacement {

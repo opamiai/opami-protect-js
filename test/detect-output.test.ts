@@ -45,11 +45,13 @@ const BASE = {
       codePointStart: 0,
       codePointEnd: 4,
       entityId: "person.name#1",
+      score: 0.9731,
     },
   ],
   usage: { characters: 18, costEur: "0.00001800" },
+  modelMs: 12,
 };
-const BASE_KEYS = ["requestId", "model", "detections", "usage"];
+const BASE_KEYS = ["requestId", "model", "detections", "usage", "modelMs"];
 
 describe("mode fields through the client", () => {
   it("1. output \"placeholders\": placeholderText and placeholders", async () => {

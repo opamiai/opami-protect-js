@@ -10,7 +10,8 @@ export const SMOKE_REQUEST_ID = "req_smoke_1";
 export const SMOKE_RESPONSE = {
   request_id: "req_smoke_1",
   model: "protect-v1",
-  detections: [{ text: "Jos\u00e9", type: "person.name.first", start: 2, end: 6, entity_id: "person.name#1" }],
+  detections: [{ text: "Jos\u00e9", type: "person.name.first", start: 2, end: 6, entity_id: "person.name#1", score: 0.9731 }],
+  model_ms: 12,
   usage: { characters: 20, cost_eur: "0.00002000" },
   placeholder_text: "\u{1F44B} [PERSON_1] Silva, Lisboa",
   placeholders: [{ placeholder: "[PERSON_1]", entity_id: "person.name#1", type: "person.name.first", text: "Jos\u00e9" }],
@@ -26,6 +27,7 @@ export const EXPECTED_DETECTIONS = [
     codePointStart: 2,
     codePointEnd: 6,
     entityId: "person.name#1",
+    score: 0.9731,
   },
 ];
 

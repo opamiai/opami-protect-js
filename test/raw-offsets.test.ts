@@ -175,7 +175,7 @@ describe("4. BMP-only text keeps start === codePointStart", () => {
 });
 
 function build(i: number, j: number): { det: Detection; rep: Replacement } {
-  const det: Detection = { text: "x", type: "t", start: i, end: j, codePointStart: i, codePointEnd: j, entityId: "e#1" };
+  const det: Detection = { text: "x", type: "t", start: i, end: j, codePointStart: i, codePointEnd: j, entityId: "e#1", score: 1 };
   const rep: Replacement = { start: i, end: j, codePointStart: i, codePointEnd: j, type: "t", value: "v" };
   return { det, rep };
 }
@@ -200,7 +200,7 @@ test("5. BMP-only, every range: nothing moves (unit)", () => {
 });
 
 test("6. raw values and key order are never changed (unit)", () => {
-  const detKeys = ["text", "type", "start", "end", "codePointStart", "codePointEnd", "entityId"];
+  const detKeys = ["text", "type", "start", "end", "codePointStart", "codePointEnd", "entityId", "score"];
   const repKeys = ["start", "end", "codePointStart", "codePointEnd", "type", "value"];
   for (const text of [T36, BMP_NFC, BMP_NFD, ZWJ]) {
     const n = [...text].length;

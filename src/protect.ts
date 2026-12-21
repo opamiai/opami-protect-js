@@ -28,6 +28,8 @@ export interface ProtectResult {
   usage: DetectUsage;
   /** The API's id for this request; quote it to support. */
   requestId: string;
+  /** The time the model itself took, in whole milliseconds; `null` if the API did not send it. */
+  modelMs: number | null;
   /**
    * Only when the call sent `labels`: the whole updated label table. Send it with the next text of the
    * conversation, or use `client.conversation()`, which does it for you. It holds the real details: store it as
@@ -72,6 +74,7 @@ export function toProtectResult(result: MappedDetectResponse): ProtectResult {
     detections: result.detections,
     usage: result.usage,
     requestId: result.requestId,
+    modelMs: result.modelMs,
   } as ProtectResult;
   if (result.labels !== undefined) out.labels = result.labels;
   Object.defineProperty(out, "restore", {
