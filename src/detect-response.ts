@@ -59,8 +59,25 @@ function mapDetection(d: WireObject, path: string): Detection {
   const codePointStart = count(d.start, `${path}.start`);
   const codePointEnd = count(d.end, `${path}.end`);
   const entityId = str(d.entity_id, `${path}.entity_id`);
+  const score = d.score === undefined ? 1 : unit(d.score, `${path}.score`);
   // start/end start as code points; #detect converts them (toUtf16Offsets)
-  return { text, type, start: codePointStart, end: codePointEnd, codePointStart, codePointEnd, entityId };
+  return { text, type, start: codePointStart, end: codePointEnd, codePointStart, codePointEnd, entityId, score };
+}
+
+/** A finite number from 0 to 1. */
+function unit(v: unknown, path: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) throw unreadable(path);
+  return v;
+}
+
+/** The model time of several calls: their sum, or null if any call did not report it. */
+export function sumModelMs(results: ReadonlyArray<{ modelMs: number | null }>): number | null {
+  let total = 0;
+  for (const r of results) {
+    if (r.modelMs === null) return null;
+    total += r.modelMs;
+  }
+  return total;
 }
 
 function mapPlaceholder(p: WireObject, path: string): Placeholder {
@@ -115,7 +132,8 @@ export function mapDetectResponse(json: unknown): MappedDetectResponse {
   const model = str(body.model, "model");
   const detections = list(body.detections, "detections", mapDetection);
   const usage = mapUsage(obj(body.usage, "usage"));
-  const result: MappedDetectResponse = { requestId, model, detections, usage };
+  const modelMs = body.model_ms === undefined ? null : count(body.model_ms, "model_ms");
+  const result: MappedDetectResponse = { requestId, model, detections, usage, modelMs };
 
   const placeholderText = body.placeholder_text;
   const placeholders = body.placeholders;

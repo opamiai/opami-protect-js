@@ -75,7 +75,7 @@ describe("protect()", () => {
   it("2. result shape", async () => {
     const client = clientWith(createMockApi(() => json(PROTECT_RESPONSE)));
     const result = await client.protect(TEXT_JOSE);
-    expect(Object.keys(result)).toEqual(["text", "placeholders", "detections", "usage", "requestId"]);
+    expect(Object.keys(result)).toEqual(["text", "placeholders", "detections", "usage", "requestId", "modelMs"]);
     const d = Object.getOwnPropertyDescriptor(result, "restore")!;
     expect(d.enumerable).toBe(false);
     expect(d.writable).toBe(false);

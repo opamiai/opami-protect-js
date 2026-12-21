@@ -5,6 +5,7 @@ import { assertTextIsString } from "./detect-request.js";
 import type { Detection, DetectUsage, Placeholder } from "./detect-types.js";
 import { OpamiProtectError, TextTooLongError } from "./errors.js";
 import type { ProtectOptions, ProtectResult } from "./protect.js";
+import { sumModelMs } from "./detect-response.js";
 import { restore } from "./restore.js";
 import {
   checkMaxChars,
@@ -54,6 +55,8 @@ export interface SessionProtectResult {
   usage: DetectUsage;
   /** One request id per part that succeeded, in order. */
   requestIds: string[];
+  /** The model's time summed over the parts sent, in whole milliseconds; `null` if any part did not report it. */
+  modelMs: number | null;
   /** Puts the real details back into `s` using this result's placeholders. Not enumerable. */
   readonly restore: (s: string) => string;
 }
@@ -331,6 +334,7 @@ function mergeParts(text: string, parts: readonly DonePart[], map: MapView): Mer
       detections,
       usage,
       requestIds: sent.map((r) => r.requestId),
+      modelMs: sumModelMs(sent),
     },
     staged,
   };

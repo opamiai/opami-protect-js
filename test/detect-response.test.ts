@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { mapDetectResponse } from "../src/detect-response.js";
+import { mapDetectResponse, sumModelMs } from "../src/detect-response.js";
 import { APIConnectionError, OpamiProtectError } from "../src/index.js";
 import type { DetectResult, Detection, DetectUsage, Placeholder, Replacement } from "../src/index.js";
 import { clientWith, createMockApi, SAMPLE_DETECT_RESPONSE, TEST_KEY } from "./helpers/mock-api.js";
@@ -22,13 +22,15 @@ const R14_RESULT = {
       codePointStart: 0,
       codePointEnd: 4,
       entityId: "person.name#1",
+      score: 0.9731,
     },
   ],
   usage: { characters: 18, costEur: "0.00001800" },
+  modelMs: 12,
 };
 
-const RESULT_KEYS = ["requestId", "model", "detections", "usage"];
-const DETECTION_KEYS = ["text", "type", "start", "end", "codePointStart", "codePointEnd", "entityId"];
+const RESULT_KEYS = ["requestId", "model", "detections", "usage", "modelMs"];
+const DETECTION_KEYS = ["text", "type", "start", "end", "codePointStart", "codePointEnd", "entityId", "score"];
 
 /** A fresh deep copy of the wire sample, to change per test. */
 function wire(): Record<string, any> {
@@ -61,13 +63,13 @@ describe("mapDetectResponse", () => {
   it("drops extras at the top level, in a detection and in usage", () => {
     const w = wire();
     w.new_field = { nested: 1 };
-    w.detections[0].score = 0.99;
+    w.detections[0].band = "high";
     w.usage.currency = "USD";
     const result = mapDetectResponse(w);
     expect(result).toStrictEqual(R14_RESULT);
     const json = JSON.stringify(result);
     expect(json.includes("new_field")).toBe(false);
-    expect(json.includes("score")).toBe(false);
+    expect(json.includes("band")).toBe(false);
     expect(json.includes("currency")).toBe(false);
   });
 
@@ -76,7 +78,7 @@ describe("mapDetectResponse", () => {
       '{"request_id":"req_test","model":"protect-v1","detections":[],"usage":{"characters":0,"cost_eur":"0"},"__proto__":{"polluted":true}}',
     );
     const result = mapDetectResponse(w);
-    expect(result).toStrictEqual({ requestId: "req_test", model: "protect-v1", detections: [], usage: { characters: 0, costEur: "0" } });
+    expect(result).toStrictEqual({ requestId: "req_test", model: "protect-v1", detections: [], usage: { characters: 0, costEur: "0" }, modelMs: null });
     expect("polluted" in result).toBe(false);
     expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
   });
@@ -183,6 +185,15 @@ const UNREADABLE: [string, string, string][] = [
   ["start 2**53", mutated((w) => (w.detections[0].start = 2 ** 53)), "detections[0].start"],
   ["end missing", mutated((w) => delete w.detections[0].end), "detections[0].end"],
   ["entity_id missing", mutated((w) => delete w.detections[0].entity_id), "detections[0].entity_id"],
+  ["score null", mutated((w) => (w.detections[0].score = null)), "detections[0].score"],
+  ['score "0.9"', mutated((w) => (w.detections[0].score = "0.9")), "detections[0].score"],
+  ["score true", mutated((w) => (w.detections[0].score = true)), "detections[0].score"],
+  ["score 1.5", mutated((w) => (w.detections[0].score = 1.5)), "detections[0].score"],
+  ["score -0.1", mutated((w) => (w.detections[0].score = -0.1)), "detections[0].score"],
+  ["model_ms null", mutated((w) => (w.model_ms = null)), "model_ms"],
+  ['model_ms "12"', mutated((w) => (w.model_ms = "12")), "model_ms"],
+  ["model_ms 1.5", mutated((w) => (w.model_ms = 1.5)), "model_ms"],
+  ["model_ms -1", mutated((w) => (w.model_ms = -1)), "model_ms"],
   ["second detection bad", mutated((w) => w.detections.push({ ...w.detections[0], end: "4" })), "detections[1].end"],
   ["usage not an object", mutated((w) => (w.usage = [])), "usage"],
   ["usage.characters 1.5", mutated((w) => (w.usage.characters = 1.5)), "usage.characters"],
@@ -255,5 +266,36 @@ describe("types", () => {
     const r: Replacement = { start: 0, end: 3, codePointStart: 0, codePointEnd: 3, type: "t", value: "Ana" };
     expectTypeOf(p.entityId).toEqualTypeOf<string>();
     expectTypeOf(r.codePointEnd).toEqualTypeOf<number>();
+  });
+});
+
+describe("score and model_ms", () => {
+  it("passes the score and model_ms through", () => {
+    const result = mapDetectResponse(wire());
+    expect(result.detections[0]!.score).toBe(0.9731);
+    expect(result.modelMs).toBe(12);
+  });
+
+  it("an older API without them: score 1, modelMs null", () => {
+    const w = wire();
+    delete w.detections[0].score;
+    delete w.model_ms;
+    const result = mapDetectResponse(w);
+    expect(result.detections[0]!.score).toBe(1);
+    expect(result.modelMs).toBeNull();
+  });
+
+  it("accepts the whole numbers 0 and 1 as scores", () => {
+    for (const score of [0, 1]) {
+      const w = wire();
+      w.detections[0].score = score;
+      expect(mapDetectResponse(w).detections[0]!.score).toBe(score);
+    }
+  });
+
+  it("sums the model time of several calls, or null if one did not report it", () => {
+    expect(sumModelMs([{ modelMs: 12 }, { modelMs: 30 }])).toBe(42);
+    expect(sumModelMs([])).toBe(0);
+    expect(sumModelMs([{ modelMs: 12 }, { modelMs: null }])).toBeNull();
   });
 });

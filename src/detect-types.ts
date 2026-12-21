@@ -119,6 +119,12 @@ export interface Detection {
   codePointEnd: number;
   /** Opaque id; detections of the same entity in one response share it. */
   entityId: string;
+  /**
+   * The model's confidence in this detection, from 0 to 1. Not calibrated: 0.95 does not mean right 95% of the
+   * time, so choose a cut-off from your own data. Exactly 1 where the model gives no score (checksum-validated
+   * values such as an IBAN, rule matches, untyped spans) and when the API is older than the score.
+   */
+  score: number;
 }
 
 /** What the call used and cost. */
@@ -167,6 +173,11 @@ export interface DetectResultBase {
   detections: Detection[];
   /** What the call used and cost. */
   usage: DetectUsage;
+  /**
+   * The time the model itself took, in whole milliseconds: no queue, billing or network, so the time you
+   * measure is longer. `null` if the API did not send it.
+   */
+  modelMs: number | null;
 }
 
 /** Result of `detect()` with output "placeholders". */

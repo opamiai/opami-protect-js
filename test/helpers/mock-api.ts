@@ -6,8 +6,9 @@ export const SAMPLE_DETECT_RESPONSE = {
   request_id: "req_test",
   model: "protect-v1",
   detections: [
-    { text: "José", type: "person.name.first", start: 0, end: 4, entity_id: "person.name#1" },
+    { text: "José", type: "person.name.first", start: 0, end: 4, entity_id: "person.name#1", score: 0.9731 },
   ],
+  model_ms: 12,
   usage: { characters: 18, cost_eur: "0.00001800" },
 };
 

@@ -190,6 +190,19 @@ text.slice(name.start, name.end); // "José"
 
 The numbers differ because the two emoji before `José` (the wave and the skin tone) are two code points but four UTF-16 units.
 
+## Confidence and model time
+
+Each detection has a `score`, the model's confidence from 0 to 1, and each result has `modelMs`, the time the model itself took in whole milliseconds.
+
+```ts
+const result = await client.detect({ model: "protect-v1", text: "Write to Zoë Müller." });
+for (const d of result.detections) console.log(d.type, d.score); // person.name.full 0.9731
+console.log(result.modelMs); // 12
+```
+
+- `score` is not calibrated: 0.95 does not mean right 95% of the time, so choose a cut-off from your own data. It is exactly 1 where the model gives no score (checksum-validated values such as an IBAN, rule matches, untyped spans) and when the API is older than the score.
+- `modelMs` leaves out the queue, billing and network, so the time you measure is longer. Session and conversation results sum it over the parts sent. It is `null` if the API did not send it.
+
 ## Errors and retries
 
 Every error the SDK throws extends `OpamiProtectError`. Errors never contain your text or your key.

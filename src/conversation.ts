@@ -5,6 +5,7 @@ import { assertTextIsString, LABELS_IDEMPOTENCY_KEY_MESSAGE } from "./detect-req
 import type { DetectUsage, LabelEntry, LabelTable, Placeholder } from "./detect-types.js";
 import { OpamiProtectError, TextTooLongError } from "./errors.js";
 import type { ProtectOptions, ProtectResult } from "./protect.js";
+import { sumModelMs } from "./detect-response.js";
 import { restore } from "./restore.js";
 import {
   checkMaxChars,
@@ -46,6 +47,8 @@ export interface ConversationProtectResult {
   usage: DetectUsage;
   /** One request id per part that was sent, in order. */
   requestIds: string[];
+  /** The model's time summed over the parts sent, in whole milliseconds; `null` if any part did not report it. */
+  modelMs: number | null;
   /** Puts the real details back into `s` with the table of this result. Not enumerable. */
   readonly restore: (s: string) => string;
 }
@@ -192,6 +195,7 @@ export class Conversation {
         costEur: sumDecimals(sent.map((r) => r.usage.costEur)),
       },
       requestIds: sent.map((r) => r.requestId),
+      modelMs: sumModelMs(sent),
     } as ConversationProtectResult;
     Object.defineProperty(out, "restore", {
       value: (s: string): string => restore(s, snapshot),

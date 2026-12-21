@@ -201,7 +201,7 @@ describe("labels", () => {
     const { session } = setup({ names: [PERSON("Ana Silva"), PERSON("Rui Melo")] });
     const a = await session.protect("Ana Silva");
     await session.protect("Rui Melo");
-    expect(Object.keys(a)).toEqual(["text", "placeholders", "detections", "usage", "requestIds"]);
+    expect(Object.keys(a)).toEqual(["text", "placeholders", "detections", "usage", "requestIds", "modelMs"]);
     expect(a.restore("[PERSON_1] [PERSON_2]")).toBe("Ana Silva [PERSON_2]");
     expect(session.restore("[PERSON_1] [PERSON_2]")).toBe("Ana Silva Rui Melo");
   });
