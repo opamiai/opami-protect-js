@@ -1,7 +1,6 @@
 name: publish
 # Manual only. Never runs on push, tag or schedule.
-# `"private": true` in package.json makes `npm publish` fail with EPRIVATE until launch.
-# At launch: remove "private" and set the NPM_TOKEN secret.
+# Publishes with npm trusted publishing (OIDC). No token.
 on:
   workflow_dispatch:
 permissions:
@@ -18,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.24.0
           registry-url: https://registry.npmjs.org
           cache: npm
       - run: npm ci
@@ -26,5 +25,3 @@ jobs:
       - run: npm test
       - run: npm run check:package
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -60,10 +60,14 @@ describe("publish.yml", () => {
     for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
   });
 
-  it("uses secrets only in the env of the publish step", () => {
-    const withSecrets = job.steps.filter((s) => JSON.stringify(s).includes("secrets."));
-    expect(withSecrets).toHaveLength(1);
-    expect(withSecrets[0]?.run).toBe("npm publish --provenance --access public");
-    expect(RAW.match(/\bsecrets\./g)).toHaveLength(1);
+  it("has no npm token: no secrets reference and no NODE_AUTH_TOKEN", () => {
+    expect(RAW).not.toMatch(/\bsecrets\./);
+    expect(RAW).not.toContain("NODE_AUTH_TOKEN");
+  });
+
+  it("publishes with OIDC: id-token is write and Node is exactly 24.24.0", () => {
+    expect(RAW).toMatch(/^\s*id-token:\s*write\s*(#.*)?$/m);
+    const setup = job.steps.find((s) => typeof s.uses === "string" && s.uses.startsWith("actions/setup-node@"));
+    expect((setup?.with as Record<string, unknown> | undefined)?.["node-version"]).toBe("24.24.0");
   });
 });
